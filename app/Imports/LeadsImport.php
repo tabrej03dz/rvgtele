@@ -70,7 +70,8 @@ class LeadsImport implements
 
         private readonly ?int $defaultPipelineStageId = null,
 
-        private readonly string $duplicateAction = 'skip',
+        // Kept for callers using the existing constructor signature.
+        string $duplicateAction = 'update',
     ) {
     }
 
@@ -169,22 +170,6 @@ class LeadsImport implements
                 $mobile
             )
             ->first();
-
-        /*
-        |--------------------------------------------------------------------------
-        | Duplicate Skip
-        |--------------------------------------------------------------------------
-        */
-
-        if (
-            $existingLead
-            &&
-            $this->duplicateAction === 'skip'
-        ) {
-            $this->duplicates++;
-
-            return;
-        }
 
         /*
         |--------------------------------------------------------------------------
@@ -430,11 +415,7 @@ class LeadsImport implements
         |--------------------------------------------------------------------------
         */
 
-        if (
-            $existingLead
-            &&
-            $this->duplicateAction === 'update'
-        ) {
+        if ($existingLead) {
             $oldAssignedTo =
                 $existingLead->assigned_to;
 
@@ -468,6 +449,8 @@ class LeadsImport implements
 
                     $existingLead->category_id =
                         $data['category_id'];
+
+                    $existingLead->call_status = 'pending';
 
                     $existingLead->save();
 
