@@ -168,6 +168,32 @@
                     @enderror
                 </label>
 
+                <label class="block">
+                    <span class="mb-1.5 block text-sm font-medium text-slate-700">
+                        HRMS ID
+                    </span>
+
+                    <input
+                        type="number"
+                        name="hrms_id"
+                        value="{{ old('hrms_id', $employee->hrms_id) }}"
+                        min="1"
+                        max="2147483647"
+                        step="1"
+                        inputmode="numeric"
+                        placeholder="Example: 84"
+                        class="w-full rounded-lg border px-3 py-2.5 text-sm {{ $fieldClass('hrms_id') }}"
+                    >
+
+                    <p class="mt-1 text-xs text-slate-500">
+                        Enter this employee's user ID from RVG HRMS.
+                    </p>
+
+                    @error('hrms_id')
+                        <p class="mt-1 text-xs text-rose-600">{{ $message }}</p>
+                    @enderror
+                </label>
+
                 <label class="block sm:col-span-2">
                     <span class="mb-1.5 block text-sm font-medium text-slate-700">
                         Password

@@ -41,6 +41,7 @@ use Laravel\Sanctum\HasApiTokens;
     'team_id',
     'phone',
     'employee_code',
+    'hrms_id',
     'is_active',
     'password',
 ])]

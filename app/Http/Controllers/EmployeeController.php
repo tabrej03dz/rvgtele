@@ -327,6 +327,7 @@ class EmployeeController extends Controller
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'max:30'],
             'employee_code' => ['nullable', 'string', 'max:100', 'unique:users,employee_code'],
+            'hrms_id' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:2147483647'],
             'password' => ['required', 'string', 'min:8'],
             'branch_id' => ['nullable'],
             'team_id' => [
@@ -437,6 +438,7 @@ class EmployeeController extends Controller
                 'max:100',
                 Rule::unique('users', 'employee_code')->ignore($employee->id),
             ],
+            'hrms_id' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:2147483647'],
             'password' => ['nullable', 'string', 'min:8'],
             'branch_id' => [
                 'nullable',
