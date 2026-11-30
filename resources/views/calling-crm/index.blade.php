@@ -402,6 +402,22 @@
         @endif
     </header>
 
+    @can('calling-crm.view')
+        <nav aria-label="Calling CRM history" class="flex flex-wrap items-center gap-2">
+            <a href="{{ route('calling-crm.index') }}"
+                class="cr-button cr-primary"
+                aria-current="page">
+                Lead Call History
+            </a>
+
+            <a href="{{ route('calling-crm.index', ['tab' => 'dialed']) }}"
+                class="cr-button">
+                <i data-lucide="phone-outgoing" class="cr-icon" aria-hidden="true"></i>
+                Dialed Call History
+            </a>
+        </nav>
+    @endcan
+
     @foreach($overviewSections as $section)
         <section class="cr-panel">
             <header class="cr-strip">
