@@ -36,7 +36,9 @@ class CallingCrmController extends Controller
             'category'      => 'nullable|integer|min:1',
             'status'        => 'nullable|string|max:255',
             'user_id'       => 'nullable|integer|min:1',
-            'date_range'    => 'nullable|in:all,today,yesterday,last_7_days,last_30_days',
+            'date_range' => 'nullable|in:all,today,yesterday,last_7_days,last_30_days,custom',
+            'date_from'  => 'exclude_unless:date_range,custom|required|date_format:Y-m-d',
+            'date_to'    => 'exclude_unless:date_range,custom|required|date_format:Y-m-d|after_or_equal:date_from',
             'status_source' => 'nullable|in:lead,history',
             'per_page'      => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
         ]);
@@ -174,6 +176,13 @@ class CallingCrmController extends Controller
             'yesterday'    => [$today->subDay(), $today],
             'last_7_days'  => [$today->subDays(6), $tomorrow],
             'last_30_days' => [$today->subDays(29), $tomorrow],
+            'custom'       => [
+                CarbonImmutable::parse($filters['date_from'], $reportTimezone)
+                    ->startOfDay(),
+                CarbonImmutable::parse($filters['date_to'], $reportTimezone)
+                    ->startOfDay()
+                    ->addDay(),
+            ],
             default        => null,
         };
 

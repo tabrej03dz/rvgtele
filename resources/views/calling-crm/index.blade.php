@@ -36,6 +36,7 @@
         'yesterday' => 'Yesterday',
         'last_7_days' => 'Last 7 Days',
         'last_30_days' => 'Last 30 Days',
+        'custom' => 'Custom Date Range',
     ];
 
     $statusLabels = [
@@ -382,6 +383,7 @@
     }
 }
 </style>
+
 <div class="calling-report" id="calling-report">
     <header class="cr-hero">
         <div class="cr-title">
@@ -527,8 +529,37 @@
                             {{ $label }}
                         </option>
                     @endforeach
+                    
                 </select>
             </label>
+
+            <div>
+                <label for="date_from">From Date</label>
+                <input
+                    type="date"
+                    id="date_from"
+                    name="date_from"
+                    value="{{ old('date_from', request('date_from')) }}"
+                >
+
+                @error('date_from')
+                    <p>{{ $message }}</p>
+                @enderror
+            </div>
+
+            <div>
+                <label for="date_to">To Date</label>
+                <input
+                    type="date"
+                    id="date_to"
+                    name="date_to"
+                    value="{{ old('date_to', request('date_to')) }}"
+                >
+
+                @error('date_to')
+                    <p>{{ $message }}</p>
+                @enderror
+            </div>
 
             <label class="cr-field">
                 Records Per Page
