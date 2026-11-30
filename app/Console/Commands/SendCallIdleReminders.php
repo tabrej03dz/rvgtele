@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
+use App\Services\HrmsAttendanceService;
 
 class SendCallIdleReminders extends Command
 {
@@ -27,7 +28,7 @@ class SendCallIdleReminders extends Command
 
     private const WORK_TIMEZONE = 'Asia/Kolkata';
 
-    public function handle(): int
+    public function handle(HrmsAttendanceService $attendance): int
     {
         $dryRun = (bool) $this->option('dry-run');
         $userId = $this->option('user');
@@ -86,6 +87,7 @@ class SendCallIdleReminders extends Command
             ->when($userId !== null, fn (Builder $query) => $query->whereKey((int) $userId))
             ->lazyById(100)
             ->each(function (User $employee) use (
+                $attendance,
                 $dryRun,
                 $shiftStart,
                 $shiftEnd,
@@ -98,6 +100,10 @@ class SendCallIdleReminders extends Command
                     $activity = $this->eligibleActivity($employee, $shiftStart, $shiftEnd);
 
                     if ($activity === null) {
+                        return;
+                    }
+
+                    if (!$attendance->isWorking((int) $employee->hrms_id)) {
                         return;
                     }
 

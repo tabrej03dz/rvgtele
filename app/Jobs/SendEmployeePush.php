@@ -8,6 +8,8 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
+use App\Models\User;
+use App\Services\HrmsAttendanceService;
 
 class SendEmployeePush implements ShouldQueue
 {
@@ -21,7 +23,10 @@ class SendEmployeePush implements ShouldQueue
         public int $userId,
     ) {}
 
-    public function handle(FirebasePushService $firebase): void
+    public function handle(
+        FirebasePushService $firebase,
+        HrmsAttendanceService $attendance,
+    ): void
     {
         $device = DeviceToken::query()
             ->whereKey($this->deviceId)
@@ -52,6 +57,15 @@ class SendEmployeePush implements ShouldQueue
                 (bool) $notification->video_path => 'New video. Tap to open.',
                 default => 'New image. Tap to open.',
             };
+        }
+
+        $hrmsId = User::query()
+            ->whereKey($this->userId)
+            ->where('is_active', 1)
+            ->value('hrms_id');
+
+        if (!$attendance->isWorking((int) $hrmsId)) {
+            return;
         }
 
         $result = $firebase->sendToToken(

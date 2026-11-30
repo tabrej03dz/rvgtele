@@ -19,6 +19,7 @@ use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Throwable;
 use App\Services\FirebasePushService;
+use App\Services\HrmsAttendanceService;
 
 class EmployeePushController extends Controller
 {
@@ -144,6 +145,30 @@ class EmployeePushController extends Controller
                 throw ValidationException::withMessages([
                     'message' => 'Enter a message or attach an image or video.',
                 ]);
+            }
+
+            if ($data['audience'] === 'all') {
+                $attendance = app(HrmsAttendanceService::class);
+                $workingUserIds = [];
+
+                $candidates = (clone $employees)
+                    ->where('users.hrms_id', '>', 0)
+                    ->select(['users.id', 'users.hrms_id'])
+                    ->lazyById(100, 'users.id', 'id');
+
+                foreach ($candidates as $employee) {
+                    if ($attendance->isWorking((int) $employee->hrms_id)) {
+                        $workingUserIds[] = (int) $employee->id;
+                    }
+                }
+
+                if ($workingUserIds === []) {
+                    throw ValidationException::withMessages([
+                        'recipient_ids' => 'No employees are currently confirmed as working by HRMS.',
+                    ]);
+                }
+
+                $employees->whereIntegerInRaw('users.id', $workingUserIds);
             }
 
             [$id, $participantCount] = DB::transaction(function () use (
