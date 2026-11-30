@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\CallingCrmLeadsExport;
+use App\Models\CallHistory;
 use App\Models\Category;
 use App\Models\Lead;
 use App\Models\User;
@@ -10,8 +12,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use App\Models\CallHistory;
-use App\Exports\CallingCrmLeadsExport;
 use Maatwebsite\Excel\Facades\Excel;
 
 class CallingCrmController extends Controller
@@ -20,11 +20,14 @@ class CallingCrmController extends Controller
     private const MAX_PER_PAGE = 500;
     private const NOT_ANSWERED_STATUSES = ['not_answered', 'not_answer'];
 
-    public function index(Request $request)
+    public function index(Request $request, DialedCallHistoryController $dialedHistory)
     {
+        if ($request->query('tab') === 'dialed') {
+            return $dialedHistory->report($request);
+        }
+
         $user = $request->user();
         $isSuperAdmin = $user->hasRole('super_admin');
-
         $exportLeads = $request->boolean('export_leads');
 
         if ($exportLeads) {
@@ -32,15 +35,15 @@ class CallingCrmController extends Controller
         }
 
         $filters = $request->validate([
-            'search'        => 'nullable|string|max:255',
-            'category'      => 'nullable|integer|min:1',
-            'status'        => 'nullable|string|max:255',
-            'user_id'       => 'nullable|integer|min:1',
+            'search' => 'nullable|string|max:255',
+            'category' => 'nullable|integer|min:1',
+            'status' => 'nullable|string|max:255',
+            'user_id' => 'nullable|integer|min:1',
             'date_range' => 'nullable|in:all,today,yesterday,last_7_days,last_30_days,custom',
-            'date_from'  => 'exclude_unless:date_range,custom|required|date_format:Y-m-d',
-            'date_to'    => 'exclude_unless:date_range,custom|required|date_format:Y-m-d|after_or_equal:date_from',
+            'date_from' => 'exclude_unless:date_range,custom|required|date_format:Y-m-d',
+            'date_to' => 'exclude_unless:date_range,custom|required|date_format:Y-m-d|after_or_equal:date_from',
             'status_source' => 'nullable|in:lead,history',
-            'per_page'      => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
         ]);
 
         $search = trim($filters['search'] ?? '');
@@ -56,7 +59,6 @@ class CallingCrmController extends Controller
 
         $reportTimezone = 'Asia/Kolkata';
         $storageTimezone = config('app.timezone', 'UTC');
-
         $activityOnly = $request->boolean('activity_only');
 
         if ($activityOnly) {
@@ -172,18 +174,18 @@ class CallingCrmController extends Controller
         }
 
         $callDates = match ($dateRange) {
-            'today'        => [$today, $tomorrow],
-            'yesterday'    => [$today->subDay(), $today],
-            'last_7_days'  => [$today->subDays(6), $tomorrow],
+            'today' => [$today, $tomorrow],
+            'yesterday' => [$today->subDay(), $today],
+            'last_7_days' => [$today->subDays(6), $tomorrow],
             'last_30_days' => [$today->subDays(29), $tomorrow],
-            'custom'       => [
+            'custom' => [
                 CarbonImmutable::parse($filters['date_from'], $reportTimezone)
                     ->startOfDay(),
                 CarbonImmutable::parse($filters['date_to'], $reportTimezone)
                     ->startOfDay()
                     ->addDay(),
             ],
-            default        => null,
+            default => null,
         };
 
         if ($filterByHistory || $callDates !== null) {
@@ -209,7 +211,6 @@ class CallingCrmController extends Controller
             });
         }
 
-
         if ($exportLeads) {
             $filename = 'call-history-leads-' . now($reportTimezone)->format('Y-m-d-His') . '.xlsx';
             $download = Excel::download(new CallingCrmLeadsExport($contactsQuery), $filename);
@@ -217,6 +218,7 @@ class CallingCrmController extends Controller
 
             return $download;
         }
+
         $contacts = $contactsQuery
             ->with([
                 'leadCategory',
@@ -239,25 +241,26 @@ class CallingCrmController extends Controller
             $cardFilters['user_id'] = $selectedUserId;
         }
 
-        return view('calling-crm.index', [
-            'title'           => 'Calling CRM',
-            'contacts'        => $contacts,
-            'categories'      => $categories,
-            'statuses'        => $statuses,
-            'users'           => $users,
-            'isSuperAdmin'    => $isSuperAdmin,
-            'selectedUserId'  => $selectedUserId,
-            'selectedStatus'  => $selectedStatus,
+        return view('calling-crm.history', [
+            'isDialed' => false,
+            'title' => 'Calling CRM',
+            'contacts' => $contacts,
+            'categories' => $categories,
+            'statuses' => $statuses,
+            'users' => $users,
+            'isSuperAdmin' => $isSuperAdmin,
+            'selectedUserId' => $selectedUserId,
+            'selectedStatus' => $selectedStatus,
             'filterByHistory' => $filterByHistory,
-            'dateRange'       => $dateRange,
-            'search'          => $search,
-            'perPage'         => $perPage,
-            'maxPerPage'      => self::MAX_PER_PAGE,
-            'cardFilters'     => $cardFilters,
-            'today'           => $today,
-            'reportTimezone'  => $reportTimezone,
+            'dateRange' => $dateRange,
+            'search' => $search,
+            'perPage' => $perPage,
+            'maxPerPage' => self::MAX_PER_PAGE,
+            'cardFilters' => $cardFilters,
+            'today' => $today,
+            'reportTimezone' => $reportTimezone,
             'storageTimezone' => $storageTimezone,
-            'todayOverview'   => $this->overview($todayCounts),
+            'todayOverview' => $this->overview($todayCounts),
             'overallOverview' => $this->overview($overallCounts),
             'inactiveCallers' => $inactiveCallers,
         ]);
@@ -319,73 +322,73 @@ class CallingCrmController extends Controller
     private function overview(Collection $counts): array
     {
         return [
-            'demo_sent'      => (int) $counts->get('demo_sent', 0),
-            'total'          => (int) $counts->sum(),
-            'not_answered'   => (int) $counts->get('not_answered', 0)
+            'demo_sent' => (int) $counts->get('demo_sent', 0),
+            'total' => (int) $counts->sum(),
+            'not_answered' => (int) $counts->get('not_answered', 0)
                 + (int) $counts->get('not_answer', 0),
             'not_interested' => (int) $counts->get('not_interested', 0),
         ];
     }
 
     private function inactiveCallers(?int $selectedUserId, string $storageTimezone): array
-{
-    $now = CarbonImmutable::now($storageTimezone)->startOfSecond();
+    {
+        $now = CarbonImmutable::now($storageTimezone)->startOfSecond();
 
-    $assignedUserIds = Lead::query()
-        ->whereNotNull('assigned_to')
-        ->select('assigned_to');
+        $assignedUserIds = Lead::query()
+            ->whereNotNull('assigned_to')
+            ->select('assigned_to');
 
-    $recentCallerIds = CallHistory::query()
-        ->whereNotNull('user_id')
-        ->select('user_id');
+        $recentCallerIds = CallHistory::query()
+            ->whereNotNull('user_id')
+            ->select('user_id');
 
-    $this->withinCallDates(
-        $recentCallerIds,
-        $now->subMinutes(10),
-        $now->addSecond()
-    );
+        $this->withinCallDates(
+            $recentCallerIds,
+            $now->subMinutes(10),
+            $now->addSecond()
+        );
 
-    $inactiveUsers = User::query()
-        ->where('users.is_active', 1)
-        ->whereIn('id', $assignedUserIds)
-        ->whereNotIn('id', $recentCallerIds)
-        ->when($selectedUserId !== null, fn (Builder $query) => $query->whereKey($selectedUserId))
-        ->orderBy('name')
-        ->orderBy('id')
-        ->get(['id', 'name']);
+        $inactiveUsers = User::query()
+            ->where('users.is_active', 1)
+            ->whereIn('id', $assignedUserIds)
+            ->whereNotIn('id', $recentCallerIds)
+            ->when($selectedUserId !== null, fn (Builder $query) => $query->whereKey($selectedUserId))
+            ->orderBy('name')
+            ->orderBy('id')
+            ->get(['id', 'name']);
 
-    if ($inactiveUsers->isEmpty()) {
-        return [];
-    }
-
-    $lastCalls = CallHistory::query()
-        ->whereIn('user_id', $inactiveUsers->modelKeys())
-        ->whereRaw('COALESCE(call_at, created_at) < ?', [$now->addSecond()])
-        ->select('user_id')
-        ->selectRaw('MAX(COALESCE(call_at, created_at)) AS last_call_at')
-        ->groupBy('user_id')
-        ->pluck('last_call_at', 'user_id');
-
-    return $inactiveUsers->map(function (User $user) use ($lastCalls, $now, $storageTimezone): array {
-        $lastCallAt = $lastCalls->get($user->id);
-        $duration = 'No call logged yet';
-
-        if ($lastCallAt !== null) {
-            $lastCall = CarbonImmutable::parse($lastCallAt, $storageTimezone);
-            $seconds = max(0, $now->getTimestamp() - $lastCall->getTimestamp());
-            $totalMinutes = intdiv($seconds, 60);
-            $hours = intdiv($totalMinutes, 60);
-            $minutes = $totalMinutes % 60;
-
-            $duration = $hours > 0
-                ? "{$hours} hr {$minutes} min"
-                : "{$minutes} min";
+        if ($inactiveUsers->isEmpty()) {
+            return [];
         }
 
-        return [
-            'name' => $user->name,
-            'duration' => $duration,
-        ];
-    })->values()->all();
-}
+        $lastCalls = CallHistory::query()
+            ->whereIn('user_id', $inactiveUsers->modelKeys())
+            ->whereRaw('COALESCE(call_at, created_at) < ?', [$now->addSecond()])
+            ->select('user_id')
+            ->selectRaw('MAX(COALESCE(call_at, created_at)) AS last_call_at')
+            ->groupBy('user_id')
+            ->pluck('last_call_at', 'user_id');
+
+        return $inactiveUsers->map(function (User $user) use ($lastCalls, $now, $storageTimezone): array {
+            $lastCallAt = $lastCalls->get($user->id);
+            $duration = 'No call logged yet';
+
+            if ($lastCallAt !== null) {
+                $lastCall = CarbonImmutable::parse($lastCallAt, $storageTimezone);
+                $seconds = max(0, $now->getTimestamp() - $lastCall->getTimestamp());
+                $totalMinutes = intdiv($seconds, 60);
+                $hours = intdiv($totalMinutes, 60);
+                $minutes = $totalMinutes % 60;
+
+                $duration = $hours > 0
+                    ? "{$hours} hr {$minutes} min"
+                    : "{$minutes} min";
+            }
+
+            return [
+                'name' => $user->name,
+                'duration' => $duration,
+            ];
+        })->values()->all();
+    }
 }
