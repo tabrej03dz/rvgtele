@@ -27,6 +27,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
 use Illuminate\View\View;
+use App\Models\CallHistory;
 
 
 
@@ -52,7 +53,7 @@ class DashboardController extends Controller
 
         $userId = (int) $user->id;
 
-
+        $this->resetExpiredNotAnsweredLeads($companyId);
 
         /*
 
@@ -3785,6 +3786,28 @@ public function showEmployee(Request $request, User $employee): View
 
     );
 
+}
+
+
+private function resetExpiredNotAnsweredLeads(int $companyId): int
+{
+    $now = now();
+    $cutoff = $now->copy()->subHours(48);
+
+    $latestHistoryCreatedAt = CallHistory::query()
+        ->selectRaw('MAX(call_histories.created_at)')
+        ->whereColumn('call_histories.lead_id', 'leads.id');
+
+    return Lead::query()
+        ->where('leads.company_id', $companyId)
+        ->where('leads.call_status', 'not_answered')
+        ->has('callHistories', '=', 1)
+        ->where($latestHistoryCreatedAt, '<=', $cutoff)
+        ->update([
+            'assigned_to' => null,
+            'call_status' => 'pending',
+            'updated_at' => $now,
+        ]);
 }
 
 }
