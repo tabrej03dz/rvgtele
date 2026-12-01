@@ -16,10 +16,8 @@ class DialedCallHistoryExport extends StringValueBinder implements
     WithHeadings,
     WithStrictNullComparison
 {
-    public function __construct(
-        private Builder $query,
-        private string $reportTimezone
-    ) {
+    public function __construct(private Builder $query)
+    {
     }
 
     public function headings(): array
@@ -44,20 +42,22 @@ class DialedCallHistoryExport extends StringValueBinder implements
     {
         $histories = (clone $this->query)->reorder()->lazyByIdDesc(500);
 
-        foreach ($histories as $history) {
+        foreach ($histories as $call) {
+            $callAt = $call->call_at ?? $call->created_at;
+
             yield [
-                $history->id,
-                $history->mobile,
-                $history->lead_id,
-                $history->lead?->name,
-                $history->user_id,
-                $history->user?->name,
-                $history->direction,
-                $history->call_type,
-                $history->call_status,
-                $history->call_duration,
-                $history->call_at?->copy()->setTimezone($this->reportTimezone)->format('Y-m-d H:i:s'),
-                $history->remarks,
+                $call->id,
+                $call->mobile ?: $call->lead?->mobile,
+                $call->lead_id,
+                $call->lead?->name,
+                $call->user_id,
+                $call->user?->name,
+                $call->direction,
+                $call->call_type,
+                $call->call_status,
+                $call->call_duration,
+                $callAt?->copy()->setTimezone('Asia/Kolkata')->format('Y-m-d H:i:s'),
+                $call->remarks,
             ];
         }
     }
