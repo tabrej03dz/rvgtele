@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Throwable;
+use App\Services\CallingReminderMessages;
 
 class SendCallIdleReminders extends Command
 {
@@ -25,6 +26,7 @@ class SendCallIdleReminders extends Command
     public function handle(
         CallingActivityService $activity,
         HrmsAttendanceService $attendance,
+        CallingReminderMessages $messages,
     ): int {
         $dryRun = (bool) $this->option('dry-run');
         $userId = $this->option('user');
@@ -62,6 +64,14 @@ class SendCallIdleReminders extends Command
 
         if ($now->lessThan($shiftStart) || $now->greaterThanOrEqualTo($shiftEnd)) {
             $this->info('Outside configured calling hours.');
+
+            return self::SUCCESS;
+        }
+
+        if ($activity->isLunch($now)) {
+            if ($dryRun) {
+                $this->info('Lunch break. Automatic notifications are paused.');
+            }
 
             return self::SUCCESS;
         }
@@ -130,8 +140,21 @@ class SendCallIdleReminders extends Command
                     continue;
                 }
 
+                $drafts = [];
+
+                if ($working && !$dryRun) {
+                    $drafts = $this->prepareDrafts(
+                        (int) $employee->id,
+                        $activity,
+                        $messages,
+                        $shiftStart,
+                        $shiftEnd,
+                    );
+                }
+
                 $total += DB::transaction(function () use (
-                    $employees, $employee, $working, $dryRun, $activity, $shiftStart, $shiftEnd,
+                    $employees, $employee, $working, $dryRun, $activity,
+                    $shiftStart, $shiftEnd, $messages, $drafts,
                 ): int {
                     $user = (clone $employees)->whereKey($employee->id)->lockForUpdate()->first();
 
@@ -141,7 +164,7 @@ class SendCallIdleReminders extends Command
 
                     $now = CarbonImmutable::now(config('app.timezone'))->startOfSecond();
 
-                    if ($now->greaterThanOrEqualTo($shiftEnd)) {
+                    if ($now->greaterThanOrEqualTo($shiftEnd) || $activity->isLunch($now)) {
                         return 0;
                     }
 
@@ -176,9 +199,13 @@ class SendCallIdleReminders extends Command
                     $snapshot = $activity->snapshot((int) $user->id, $state, $now);
                     if ($dryRun) {
                         $this->line(sprintf(
-                            '#%d | call idle: %d min | demo idle: %d min | demos in last hour: %d',
+                            '#%d | session call idle: %d min | last recorded call: %s | actual call idle: %s | demo idle: %d min | demos: %d',
                             $user->id,
                             intdiv($snapshot['call_seconds'], 60),
+                            $snapshot['last_recorded_call']?->toDateTimeString() ?? 'none today',
+                            $snapshot['recorded_call_seconds'] === null
+                                ? 'none today'
+                                : intdiv($snapshot['recorded_call_seconds'], 60).' min',
                             intdiv($snapshot['demo_seconds'], 60),
                             $snapshot['demo_count'],
                         ));
@@ -186,7 +213,18 @@ class SendCallIdleReminders extends Command
                     $due = $this->due($snapshot, $sent, $now);
 
                     foreach ($due as $lane => $stage) {
-                        $message = $this->message($stage, $user->name);
+                        $previous = (string) ($sent[$lane]['wording'] ?? '');
+                        $draft = ($drafts[$lane]['stage'] ?? null) === $stage
+                            ? $drafts[$lane]['text']
+                            : null;
+
+                        [$message, $wording] = $messages->build(
+                            $stage,
+                            $user->name,
+                            $snapshot,
+                            $draft,
+                            $previous,
+                        );
 
                         if ($dryRun) {
                             $this->line("#{$user->id} [{$stage}] {$message}");
@@ -197,6 +235,7 @@ class SendCallIdleReminders extends Command
                             'stage' => $stage,
                             'anchor' => $lane === 'praise' ? null : $snapshot[$lane]->toDateTimeString(),
                             'sent_at' => $now->toDateTimeString(),
+                            'wording' => $wording,
                         ];
 
                         $this->queueNotification((int) $user->id, $message, $now, $record + [
@@ -275,17 +314,55 @@ class SendCallIdleReminders extends Command
                 ->addMinutes($minutes)->lessThanOrEqualTo($now);
     }
 
-    private function message(string $stage, string $name): string
-    {
-        return match ($stage) {
-            'call_15' => "नमस्ते {$name}, आपने पिछले 15 मिनट से कोई कॉल नहीं की है। कृपया समय का ध्यान रखें और अधिक से अधिक कॉल करें, ताकि आपका टारगेट पूरा हो सके।",
-            'demo_early' => "नमस्ते {$name}, आप पैनल का सही तरीके से उपयोग नहीं कर रहे हैं, इसीलिए आपके डेमो नहीं जा रहे हैं। कृपया सही तरीके से कॉल करें और अधिक से अधिक डेमो भेजें।",
-            'call_30' => "{$name}, आप पिछले 30 मिनट से कॉलिंग नहीं कर रहे हैं। कृपया हमारे मैसेज को अनदेखा न करें। अपना समय बर्बाद न करें और तुरंत कॉल करना शुरू करें।",
-            'call_repeat' => "{$name}, अभी भी आपकी तरफ से कोई कॉलिंग नहीं की जा रही है। कृपया काम को गंभीरता से लें और तुरंत कॉल करें व डेमो भेजें।",
-            'praise' => "वाह {$name}! आपने पिछले 1 घंटे में 10 डेमो भेजे हैं। आप बहुत अच्छा काम कर रहे हैं। अगर आप इसी तरह मेहनत करते रहेंगे, तो आपकी सेल होने से कोई नहीं रोक सकता। Good Job! 👏🔥",
-            'demo_50' => "{$name}, पिछले 50 मिनट से आपने पैनल के माध्यम से कोई डेमो नहीं भेजा है। आपका काम बहुत खराब चल रहा है। कृपया अपने काम करने के तरीके में सुधार करें और तुरंत डेमो भेजना शुरू करें।",
-            'demo_repeat' => "{$name}, आपको पहले भी डेमो नहीं भेजने के संबंध में सूचित किया गया था, लेकिन अभी तक आपने कोई डेमो नहीं भेजा है। कृपया काम को गंभीरता से लें। तुरंत कॉलिंग करें और डेमो भेजना शुरू करें।",
-        };
+    // private function message(string $stage, string $name): string
+    // {
+    //     return match ($stage) {
+    //         'call_15' => "नमस्ते {$name}, आपने पिछले 15 मिनट से कोई कॉल नहीं की है। कृपया समय का ध्यान रखें और अधिक से अधिक कॉल करें, ताकि आपका टारगेट पूरा हो सके।",
+    //         'demo_early' => "नमस्ते {$name}, आप पैनल का सही तरीके से उपयोग नहीं कर रहे हैं, इसीलिए आपके डेमो नहीं जा रहे हैं। कृपया सही तरीके से कॉल करें और अधिक से अधिक डेमो भेजें।",
+    //         'call_30' => "{$name}, आप पिछले 30 मिनट से कॉलिंग नहीं कर रहे हैं। कृपया हमारे मैसेज को अनदेखा न करें। अपना समय बर्बाद न करें और तुरंत कॉल करना शुरू करें।",
+    //         'call_repeat' => "{$name}, अभी भी आपकी तरफ से कोई कॉलिंग नहीं की जा रही है। कृपया काम को गंभीरता से लें और तुरंत कॉल करें व डेमो भेजें।",
+    //         'praise' => "वाह {$name}! आपने पिछले 1 घंटे में 10 डेमो भेजे हैं। आप बहुत अच्छा काम कर रहे हैं। अगर आप इसी तरह मेहनत करते रहेंगे, तो आपकी सेल होने से कोई नहीं रोक सकता। Good Job! 👏🔥",
+    //         'demo_50' => "{$name}, पिछले 50 मिनट से आपने पैनल के माध्यम से कोई डेमो नहीं भेजा है। आपका काम बहुत खराब चल रहा है। कृपया अपने काम करने के तरीके में सुधार करें और तुरंत डेमो भेजना शुरू करें।",
+    //         'demo_repeat' => "{$name}, आपको पहले भी डेमो नहीं भेजने के संबंध में सूचित किया गया था, लेकिन अभी तक आपने कोई डेमो नहीं भेजा है। कृपया काम को गंभीरता से लें। तुरंत कॉलिंग करें और डेमो भेजना शुरू करें।",
+    //     };
+    // }
+
+    private function prepareDrafts(
+        int $userId,
+        CallingActivityService $activity,
+        CallingReminderMessages $messages,
+        CarbonImmutable $shiftStart,
+        CarbonImmutable $shiftEnd,
+    ): array {
+        $now = CarbonImmutable::now(config('app.timezone'))->startOfSecond();
+
+        if ($now->greaterThanOrEqualTo($shiftEnd) || $activity->isLunch($now)) {
+            return [];
+        }
+
+        $state = DB::table('calling_activity_states')
+            ->where('user_id', $userId)
+            ->first();
+
+        if (
+            !$state?->work_started_at
+            || CarbonImmutable::parse($state->work_started_at, $now->timezone)->lessThan($shiftStart)
+        ) {
+            return [];
+        }
+
+        $sent = json_decode($state->sent ?? '{}', true);
+        $snapshot = $activity->snapshot($userId, $state, $now);
+        $drafts = [];
+
+        foreach ($this->due($snapshot, $sent, $now) as $lane => $stage) {
+            $drafts[$lane] = [
+                'stage' => $stage,
+                'text' => $messages->draft($stage, (string) ($sent[$lane]['wording'] ?? '')),
+            ];
+        }
+
+        return $drafts;
     }
 
     private function queueNotification(

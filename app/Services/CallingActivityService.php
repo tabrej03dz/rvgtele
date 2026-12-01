@@ -19,6 +19,16 @@ class CallingActivityService
         ];
     }
 
+    public function isLunch(CarbonImmutable $now): bool
+    {
+        $india = $now->setTimezone('Asia/Kolkata');
+
+        $start = $india->setTimeFromTimeString(config('call_idle_reminders.lunch_start'));
+        $end = $india->setTimeFromTimeString(config('call_idle_reminders.lunch_end'));
+
+        return $india->greaterThanOrEqualTo($start) && $india->lessThan($end);
+    }
+
     public function snapshot(
         int $userId,
         object $state,
@@ -26,7 +36,11 @@ class CallingActivityService
         bool $countDemos = true,
     ): array {
         $workStart = CarbonImmutable::parse($state->work_started_at, $now->timezone);
-        $bounds = [$workStart, $now];
+        $dayStart = $now->setTimezone('Asia/Kolkata')
+            ->startOfDay()
+            ->setTimezone($now->timezone);
+
+        $bounds = [$dayStart, $now];
 
         $historyTime = 'COALESCE(h.call_at, h.created_at)';
         $logTime = 'COALESCE(l.ended_at, l.started_at, l.created_at)';
@@ -63,6 +77,7 @@ class CallingActivityService
             ->max(DB::raw($logTime));
 
         $lastCall = $workStart;
+        $lastRecordedCall = null;
         $hasCall = false;
 
         foreach ([
@@ -76,7 +91,15 @@ class CallingActivityService
 
             $at = CarbonImmutable::parse($time, $now->timezone);
 
-            if ($at->betweenIncluded($workStart, $now)) {
+            if (!$at->betweenIncluded($dayStart, $now)) {
+                continue;
+            }
+
+            if ($lastRecordedCall === null || $at->greaterThan($lastRecordedCall)) {
+                $lastRecordedCall = $at;
+            }
+
+            if ($at->greaterThanOrEqualTo($workStart)) {
                 $hasCall = true;
 
                 if ($at->greaterThan($lastCall)) {
@@ -86,12 +109,14 @@ class CallingActivityService
         }
 
         $historyDemos = (clone $history)
+            ->whereRaw("$historyTime >= ?", [$workStart])
             ->where('h.call_status', 'demo_sent')
             ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'h.lead_id')
             ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
             ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.mobile) AS mobile");
 
         $logDemos = (clone $logs)
+            ->whereRaw("$logTime >= ?", [$workStart])
             ->whereRaw($demoDisposition)
             ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
             ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
@@ -125,6 +150,10 @@ class CallingActivityService
 
         return [
             'call' => $lastCall,
+            'last_recorded_call' => $lastRecordedCall,
+            'recorded_call_seconds' => $lastRecordedCall === null
+                ? null
+                : $now->getTimestamp() - $lastRecordedCall->getTimestamp(),
             'demo' => $lastDemo,
             'call_seconds' => $now->getTimestamp() - $lastCall->getTimestamp(),
             'demo_seconds' => $now->getTimestamp() - $lastDemo->getTimestamp(),
@@ -144,7 +173,11 @@ class CallingActivityService
         $now = CarbonImmutable::now(config('app.timezone'))->startOfSecond();
         [$start, $end] = $this->shift($now);
 
-        if ($now->lessThan($start) || $now->greaterThanOrEqualTo($end)) {
+        if (
+            $now->lessThan($start)
+            || $now->greaterThanOrEqualTo($end)
+            || $this->isLunch($now)
+        ) {
             return false;
         }
 
@@ -167,6 +200,10 @@ class CallingActivityService
         }
 
         $activity = $this->snapshot($userId, $state, $now, false);
+
+        if ($guard['stage'] === 'call_15' && $activity['call_seconds'] >= 1800) {
+            return false;
+        }
 
         return $activity[$guard['lane']]->toDateTimeString() === $guard['anchor']
             && ($guard['stage'] !== 'demo_early' || $activity['calling_without_demo']);
