@@ -28,6 +28,7 @@ use Illuminate\Http\Request;
 
 use Illuminate\View\View;
 use App\Models\CallHistory;
+use App\Jobs\SyncDemoSentLeadsToMarketing;
 
 
 
@@ -54,6 +55,18 @@ class DashboardController extends Controller
         $userId = (int) $user->id;
 
         $this->resetExpiredNotAnsweredLeads($companyId);
+
+        if (
+            config('marketing_demo_sync.enabled')
+            && $companyId > 0
+            && $companyId === (int) config('marketing_demo_sync.company_id')
+        ) {
+            try {
+                SyncDemoSentLeadsToMarketing::dispatch($companyId);
+            } catch (\Throwable $exception) {
+                report($exception);
+            }
+        }
 
         /*
 
