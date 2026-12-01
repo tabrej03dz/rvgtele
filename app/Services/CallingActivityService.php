@@ -1,0 +1,174 @@
+<?php
+
+namespace App\Services;
+
+use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
+
+class CallingActivityService
+{
+    public function shift(CarbonImmutable $now): array
+    {
+        $india = $now->setTimezone('Asia/Kolkata');
+
+        return [
+            $india->setTimeFromTimeString(config('call_idle_reminders.start'))
+                ->setTimezone($now->timezone),
+            $india->setTimeFromTimeString(config('call_idle_reminders.end'))
+                ->setTimezone($now->timezone),
+        ];
+    }
+
+    public function snapshot(
+        int $userId,
+        object $state,
+        CarbonImmutable $now,
+        bool $countDemos = true,
+    ): array {
+        $workStart = CarbonImmutable::parse($state->work_started_at, $now->timezone);
+        $bounds = [$workStart, $now];
+
+        $historyTime = 'COALESCE(h.call_at, h.created_at)';
+        $logTime = 'COALESCE(l.ended_at, l.started_at, l.created_at)';
+
+        $history = DB::table('call_histories as h')
+            ->where('h.user_id', $userId)
+            ->whereRaw("$historyTime BETWEEN ? AND ?", $bounds)
+            ->where(function ($query) {
+                $query->where('h.direction', 'outgoing')
+                    ->orWhere(function ($legacy) {
+                        $legacy->whereNull('h.direction')
+                            ->where(function ($types) {
+                                $types->whereNull('h.call_type')
+                                    ->orWhere('h.call_type', 'outgoing');
+                            });
+                    });
+            });
+
+        $logs = DB::table('call_logs as l')
+            ->leftJoin('call_dispositions as d', 'd.id', '=', 'l.call_disposition_id')
+            ->where('l.user_id', $userId)
+            ->where('l.direction', 'outgoing')
+            ->whereRaw("$logTime BETWEEN ? AND ?", $bounds);
+
+        $demoDisposition = "COALESCE(LOWER(TRIM(d.name)), '') = 'demo'";
+
+        $latestLogCall = (clone $logs)
+            ->whereRaw("NOT (
+                $demoDisposition
+                AND l.device_call_key IS NULL
+                AND COALESCE(l.duration_seconds, 0) = 0
+                AND COALESCE(l.started_at, '') = COALESCE(l.ended_at, '')
+            )")
+            ->max(DB::raw($logTime));
+
+        $lastCall = $workStart;
+        $hasCall = false;
+
+        foreach ([
+            $state->last_call_activity_at,
+            (clone $history)->max(DB::raw($historyTime)),
+            $latestLogCall,
+        ] as $time) {
+            if ($time === null) {
+                continue;
+            }
+
+            $at = CarbonImmutable::parse($time, $now->timezone);
+
+            if ($at->betweenIncluded($workStart, $now)) {
+                $hasCall = true;
+
+                if ($at->greaterThan($lastCall)) {
+                    $lastCall = $at;
+                }
+            }
+        }
+
+        $historyDemos = (clone $history)
+            ->where('h.call_status', 'demo_sent')
+            ->leftJoin('leads as lead', 'lead.id', '=', 'h.lead_id')
+            ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
+            ->selectRaw("COALESCE(NULLIF(h.mobile, ''), lead.mobile) AS mobile");
+
+        $logDemos = (clone $logs)
+            ->whereRaw($demoDisposition)
+            ->leftJoin('leads as lead', 'lead.id', '=', 'l.lead_id')
+            ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
+            ->selectRaw("COALESCE(NULLIF(l.mobile, ''), lead.mobile) AS mobile");
+
+        $demos = DB::query()->fromSub($historyDemos->unionAll($logDemos), 'demos');
+        $latestDemo = (clone $demos)->max('activity_at');
+        $lastDemo = $latestDemo === null
+            ? $workStart
+            : CarbonImmutable::parse($latestDemo, $now->timezone);
+
+        $recipients = [];
+
+        if ($countDemos) {
+            foreach ($demos->where('activity_at', '>', $now->subHour())->cursor() as $demo) {
+                $mobile = preg_replace('/[^0-9]/', '', (string) $demo->mobile);
+
+                if (strlen($mobile) === 12 && str_starts_with($mobile, '91')) {
+                    $mobile = substr($mobile, 2);
+                } elseif (strlen($mobile) === 11 && str_starts_with($mobile, '0')) {
+                    $mobile = substr($mobile, 1);
+                }
+
+                if ($mobile !== '') {
+                    $recipients['mobile:'.$mobile] = true;
+                } elseif ($demo->lead_id !== null) {
+                    $recipients['lead:'.$demo->lead_id] = true;
+                }
+            }
+        }
+
+        return [
+            'call' => $lastCall,
+            'demo' => $lastDemo,
+            'call_seconds' => $now->getTimestamp() - $lastCall->getTimestamp(),
+            'demo_seconds' => $now->getTimestamp() - $lastDemo->getTimestamp(),
+            'calling_without_demo' => $hasCall
+                && $lastCall->greaterThan($lastDemo)
+                && $now->getTimestamp() - $lastCall->getTimestamp() < 900,
+            'demo_count' => count($recipients),
+        ];
+    }
+
+    public function pushIsCurrent(int $userId, array $guard): bool
+    {
+        if (!config('call_idle_reminders.enabled')) {
+            return false;
+        }
+
+        $now = CarbonImmutable::now(config('app.timezone'))->startOfSecond();
+        [$start, $end] = $this->shift($now);
+
+        if ($now->lessThan($start) || $now->greaterThanOrEqualTo($end)) {
+            return false;
+        }
+
+        $state = DB::table('calling_activity_states')->where('user_id', $userId)->first();
+
+        if (!$state || $state->work_started_at !== $guard['work_started_at']) {
+            return false;
+        }
+
+        $sent = json_decode($state->sent ?? '{}', true);
+        $last = $sent[$guard['lane']] ?? [];
+
+        if (($last['stage'] ?? null) !== $guard['stage']
+            || ($last['sent_at'] ?? null) !== $guard['sent_at']) {
+            return false;
+        }
+
+        if ($guard['lane'] === 'praise') {
+            return true;
+        }
+
+        $activity = $this->snapshot($userId, $state, $now, false);
+
+        return $activity[$guard['lane']]->toDateTimeString() === $guard['anchor']
+            && ($guard['stage'] !== 'demo_early' || $activity['calling_without_demo']);
+    }
+}

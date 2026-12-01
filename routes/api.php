@@ -22,6 +22,11 @@ Route::post('active-inactive-customer-category', [\App\Http\Controllers\Api\Acti
 
 Route::middleware('auth:sanctum')->group(function () {
 
+    Route::post(
+        'calling-activity/call-started',
+        [\App\Http\Controllers\Api\CallingActivityController::class, 'callStarted'],
+    )->middleware('throttle:60,1');
+
     Route::get(
         'employee-notifications',
         [EmployeePushController::class, 'inbox'],

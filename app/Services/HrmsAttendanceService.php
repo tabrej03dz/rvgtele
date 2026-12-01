@@ -10,9 +10,16 @@ class HrmsAttendanceService
 {
     public function isWorking(int $hrmsId): bool
     {
+        return $this->workStatus($hrmsId) === true;
+    }
+
+    public function workStatus(int $hrmsId): ?bool
+    {
         if ($hrmsId <= 0) {
             return false;
         }
+
+        // इसके नीचे मौजूदा $baseUrl, HTTP request और logging का कोड रखें।
 
         $baseUrl = rtrim((string) config('services.hrms.base_url'), '/');
 
@@ -33,7 +40,9 @@ class HrmsAttendanceService
                 'hrms_id' => $hrmsId,
             ]);
 
-            return false;
+           $status = $response->json('is_working');
+
+            return is_bool($status) ? $status : null;
         }
 
         if ($response->status() !== 200) {
@@ -42,7 +51,9 @@ class HrmsAttendanceService
                 'status' => $response->status(),
             ]);
 
-            return false;
+           $status = $response->json('is_working');
+
+            return is_bool($status) ? $status : null;
         }
 
         return $response->json('is_working') === true;

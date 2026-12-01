@@ -10,12 +10,14 @@ use Illuminate\Support\Facades\DB;
 use RuntimeException;
 use App\Models\User;
 use App\Services\HrmsAttendanceService;
+use App\Services\CallingActivityService;
 
 class SendEmployeePush implements ShouldQueue
 {
     use Queueable;
 
     public int $tries = 1;
+    public ?array $activityGuard = null;
 
     public function __construct(
         public int $notificationId,
@@ -26,6 +28,7 @@ class SendEmployeePush implements ShouldQueue
     public function handle(
         FirebasePushService $firebase,
         HrmsAttendanceService $attendance,
+        CallingActivityService $activity,
     ): void
     {
         $device = DeviceToken::query()
@@ -65,6 +68,11 @@ class SendEmployeePush implements ShouldQueue
             ->value('hrms_id');
 
         if (!$attendance->isWorking((int) $hrmsId)) {
+            return;
+        }
+
+        if ($this->activityGuard !== null
+            && !$activity->pushIsCurrent($this->userId, $this->activityGuard)) {
             return;
         }
 
