@@ -51,6 +51,15 @@ class SendCallIdleReminders extends Command
         $now = CarbonImmutable::now(config('app.timezone'))->startOfSecond();
         [$shiftStart, $shiftEnd] = $activity->shift($now);
 
+        if ($dryRun) {
+            $this->line(sprintf(
+                'IST now: %s | shift: %s–%s',
+                $now->setTimezone('Asia/Kolkata')->format('H:i:s'),
+                $shiftStart->setTimezone('Asia/Kolkata')->format('H:i'),
+                $shiftEnd->setTimezone('Asia/Kolkata')->format('H:i'),
+            ));
+        }
+
         if ($now->lessThan($shiftStart) || $now->greaterThanOrEqualTo($shiftEnd)) {
             $this->info('Outside configured calling hours.');
 
@@ -65,6 +74,38 @@ class SendCallIdleReminders extends Command
                 $roles->whereIn('name', config('call_idle_reminders.roles'))
             );
 
+        if ($dryRun && $userId !== null) {
+            $target = User::query()->find((int) $userId);
+
+            if (!$target) {
+                $this->error("CRM user #{$userId} was not found.");
+
+                return self::FAILURE;
+            }
+
+            $devices = $target->deviceTokens()
+                ->whereIn('platform', ['android', 'ios'])
+                ->whereNotNull('token')
+                ->where('token', '<>', '')
+                ->count();
+
+            $this->line(sprintf(
+                '#%d | active: %s | company: %s | HRMS ID: %s | roles: %s | mobile devices: %d',
+                $target->id,
+                $target->is_active ? 'yes' : 'no',
+                $target->company_id ?? 'missing',
+                $target->hrms_id ?? 'missing',
+                $target->getRoleNames()->implode(', '),
+                $devices,
+            ));
+
+            if (!(clone $employees)->whereKey($target->id)->exists()) {
+                $this->warn('Employee is excluded by the active, company, HRMS ID or role filter.');
+
+                return self::SUCCESS;
+            }
+        }
+
         $failed = 0;
         $total = 0;
 
@@ -72,6 +113,18 @@ class SendCallIdleReminders extends Command
             ->lazyById(100) as $employee) {
             try {
                 $working = $attendance->workStatus((int) $employee->hrms_id);
+
+                if ($dryRun) {
+                    $this->line(sprintf(
+                        '#%d HRMS: %s',
+                        $employee->id,
+                        match ($working) {
+                            true => 'working',
+                            false => 'checked out or not checked in',
+                            null => 'unavailable or invalid response',
+                        },
+                    ));
+                }
 
                 if ($working === null) {
                     continue;
@@ -121,6 +174,15 @@ class SendCallIdleReminders extends Command
 
                     $sent = json_decode($state->sent ?? '{}', true);
                     $snapshot = $activity->snapshot((int) $user->id, $state, $now);
+                    if ($dryRun) {
+                        $this->line(sprintf(
+                            '#%d | call idle: %d min | demo idle: %d min | demos in last hour: %d',
+                            $user->id,
+                            intdiv($snapshot['call_seconds'], 60),
+                            intdiv($snapshot['demo_seconds'], 60),
+                            $snapshot['demo_count'],
+                        ));
+                    }
                     $due = $this->due($snapshot, $sent, $now);
 
                     foreach ($due as $lane => $stage) {

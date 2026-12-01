@@ -87,15 +87,15 @@ class CallingActivityService
 
         $historyDemos = (clone $history)
             ->where('h.call_status', 'demo_sent')
-            ->leftJoin('leads as lead', 'lead.id', '=', 'h.lead_id')
+            ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'h.lead_id')
             ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
-            ->selectRaw("COALESCE(NULLIF(h.mobile, ''), lead.mobile) AS mobile");
+            ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.mobile) AS mobile");
 
         $logDemos = (clone $logs)
             ->whereRaw($demoDisposition)
-            ->leftJoin('leads as lead', 'lead.id', '=', 'l.lead_id')
+            ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
             ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
-            ->selectRaw("COALESCE(NULLIF(l.mobile, ''), lead.mobile) AS mobile");
+            ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile");
 
         $demos = DB::query()->fromSub($historyDemos->unionAll($logDemos), 'demos');
         $latestDemo = (clone $demos)->max('activity_at');

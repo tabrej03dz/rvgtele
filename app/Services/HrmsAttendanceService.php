@@ -19,8 +19,6 @@ class HrmsAttendanceService
             return false;
         }
 
-        // इसके नीचे मौजूदा $baseUrl, HTTP request और logging का कोड रखें।
-
         $baseUrl = rtrim((string) config('services.hrms.base_url'), '/');
 
         $request = Http::acceptJson()
@@ -36,26 +34,32 @@ class HrmsAttendanceService
         try {
             $response = $request->get("{$baseUrl}/is-present/{$hrmsId}");
         } catch (ConnectionException) {
-            Log::warning('HRMS attendance request failed to connect.', [
+            Log::warning('HRMS attendance connection failed.', [
                 'hrms_id' => $hrmsId,
             ]);
 
-           $status = $response->json('is_working');
-
-            return is_bool($status) ? $status : null;
+            return null;
         }
 
-        if ($response->status() !== 200) {
+        if (!$response->ok()) {
             Log::warning('HRMS attendance returned an unexpected status.', [
                 'hrms_id' => $hrmsId,
                 'status' => $response->status(),
             ]);
 
-           $status = $response->json('is_working');
-
-            return is_bool($status) ? $status : null;
+            return null;
         }
 
-        return $response->json('is_working') === true;
+        $working = $response->json('is_working');
+
+        if (!is_bool($working)) {
+            Log::warning('HRMS response is missing a boolean is_working value.', [
+                'hrms_id' => $hrmsId,
+            ]);
+
+            return null;
+        }
+
+        return $working;
     }
 }

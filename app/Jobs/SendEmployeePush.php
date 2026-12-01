@@ -11,6 +11,7 @@ use RuntimeException;
 use App\Models\User;
 use App\Services\HrmsAttendanceService;
 use App\Services\CallingActivityService;
+use Illuminate\Support\Facades\Log;
 
 class SendEmployeePush implements ShouldQueue
 {
@@ -67,12 +68,26 @@ class SendEmployeePush implements ShouldQueue
             ->where('is_active', 1)
             ->value('hrms_id');
 
-        if (!$attendance->isWorking((int) $hrmsId)) {
+        $working = $attendance->workStatus((int) $hrmsId);
+
+        if ($working !== true) {
+            Log::warning('Employee push skipped by attendance check.', [
+                'notification_id' => $this->notificationId,
+                'user_id' => $this->userId,
+                'reason' => $working === null ? 'hrms_unavailable' : 'not_working',
+            ]);
+
             return;
         }
 
         if ($this->activityGuard !== null
             && !$activity->pushIsCurrent($this->userId, $this->activityGuard)) {
+            Log::info('Employee push skipped because reminder is no longer current.', [
+                'notification_id' => $this->notificationId,
+                'user_id' => $this->userId,
+                'stage' => $this->activityGuard['stage'],
+            ]);
+
             return;
         }
 

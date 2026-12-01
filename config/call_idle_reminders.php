@@ -8,5 +8,11 @@ return [
     'openai_key' => env('OPENAI_API_KEY'),
     'openai_model' => env('OPENAI_PURCHASE_BILL_MODEL', 'gpt-4o-mini'),
     'early_demo_minutes' => (int) env('CALLING_EARLY_DEMO_MINUTES', 20),
-    'roles' => ['employee', 'telecaller', 'sales_executive', 'field_sales_executive'],
+    'roles' => [
+        'employee',
+        'telecaller',
+        'sales_executive',
+        'field_sales_executive',
+        'team_leader',
+    ],
 ];
