@@ -56,13 +56,9 @@ class DashboardController extends Controller
 
         $this->resetExpiredNotAnsweredLeads($companyId);
 
-        if (
-            config('marketing_demo_sync.enabled')
-            && $companyId > 0
-            && $companyId === (int) config('marketing_demo_sync.company_id')
-        ) {
+        if (config('marketing_demo_sync.enabled')) {
             try {
-                SyncDemoSentLeadsToMarketing::dispatch($companyId);
+                SyncDemoSentLeadsToMarketing::dispatch();
             } catch (\Throwable $exception) {
                 report($exception);
             }

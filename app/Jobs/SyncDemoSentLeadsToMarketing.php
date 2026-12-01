@@ -23,23 +23,20 @@ class SyncDemoSentLeadsToMarketing implements ShouldQueue, ShouldBeUnique
 
     public array $backoff = [30, 90, 240];
 
-    public function __construct(
-        public int $companyId,
-        public int $afterId = 0,
-    ) {
+    public function __construct(public int $afterId = 0)
+    {
         $this->onConnection('database');
         $this->onQueue('default');
     }
 
     public function uniqueId(): string
     {
-        return "{$this->companyId}:{$this->afterId}";
+        return (string) $this->afterId;
     }
 
     public function handle(): void
     {
-        if (!config('marketing_demo_sync.enabled')
-            || (int) config('marketing_demo_sync.company_id') !== $this->companyId) {
+        if (!config('marketing_demo_sync.enabled')) {
             return;
         }
 
@@ -55,7 +52,7 @@ class SyncDemoSentLeadsToMarketing implements ShouldQueue, ShouldBeUnique
                 'id', 'name', 'email', 'mobile', 'company_name',
                 'do_not_call', 'updated_at',
             ])
-            ->where('company_id', $this->companyId)
+
             ->where('call_status', 'demo_sent')
             ->where('id', '>', $this->afterId)
             ->where(function ($query) {
@@ -113,7 +110,7 @@ class SyncDemoSentLeadsToMarketing implements ShouldQueue, ShouldBeUnique
 
             DB::table('leads')
                 ->where('id', $lead->id)
-                ->where('company_id', $this->companyId)
+
                 ->where('call_status', 'demo_sent')
                 ->whereNull('deleted_at')
                 ->where('updated_at', $sourceUpdatedAt)
@@ -123,14 +120,14 @@ class SyncDemoSentLeadsToMarketing implements ShouldQueue, ShouldBeUnique
         }
 
         Log::info('Marketing demo sync batch completed', [
-            'company_id' => $this->companyId,
+
             'synced' => count($syncedIds),
             'sms_queued' => (int) $response->json('sms_queued', 0),
             'skipped' => $skipped,
         ]);
 
         if ($leads->count() === 100) {
-            self::dispatch($this->companyId, (int) $leads->last()->id);
+            self::dispatch((int) $leads->last()->id);
         }
     }
 }
