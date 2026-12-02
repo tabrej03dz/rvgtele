@@ -1,35 +1,34 @@
-@extends('layouts.crm', ['title' => 'Dialed Call History'])
+@extends('layouts.crm')
+
+@section('title', 'Dialed Call History')
 
 @section('content')
 @php
     $routeName = 'dialed-call-history.index';
     $indexUrl = route($routeName);
-    $todayDate = $today->toDateString();
+    $search = $filters['search'] ?? '';
+    $direction = $filters['direction'] ?? '';
+    $callType = $filters['call_type'] ?? '';
+    $callStatus = $filters['call_status'] ?? '';
+    $fromDate = $filters['from_date'] ?? '';
+    $toDate = $filters['to_date'] ?? '';
+    $onlyWithoutLead = !empty($filters['without_lead']);
+    $perPage = $filters['per_page'];
+    $perPageOptions = array_unique([20, 50, 100, 200, $maxPerPage, $perPage]);
+    sort($perPageOptions);
 
-    $sections = [
-        [
-            'id' => 'dialed-today-heading',
-            'title' => "Today's Calling Overview",
-            'icon' => 'calendar-days',
-            'badge' => $today->format('d M Y, l'),
-            'badge_icon' => 'calendar',
-            'counts' => $todayCounts,
-            'params' => ['from_date' => $todayDate, 'to_date' => $todayDate],
-            'is_today' => true,
-            'active_range' => $fromDate === $todayDate && $toDate === $todayDate,
-        ],
-        [
-            'id' => 'dialed-total-heading',
-            'title' => 'Total Calling Overview',
-            'icon' => 'chart-no-axes-column-increasing',
-            'badge' => 'All Time (Complete Data)',
-            'badge_icon' => 'layers',
-            'counts' => $totalCounts,
-            'params' => [],
-            'is_today' => false,
-            'active_range' => !$fromDate && !$toDate,
-        ],
-    ];
+    $todayDate = $today->toDateString();
+    $isToday = $fromDate === $todayDate && $toDate === $todayDate;
+    $dateToggleFilters = \Illuminate\Support\Arr::except($filters, ['from_date', 'to_date']);
+    if (!$isToday) {
+        $dateToggleFilters += ['from_date' => $todayDate, 'to_date' => $todayDate];
+    }
+
+    $clearWithoutLeadParams = \Illuminate\Support\Arr::except($filters, ['without_lead']);
+    $refreshParams = $filters;
+    if ($histories->currentPage() > 1) {
+        $refreshParams['page'] = $histories->currentPage();
+    }
 
     $cards = [
         [
@@ -38,7 +37,6 @@
             'tone' => 'blue',
             'icon' => 'phone-call',
             'params' => [],
-            'active' => !$direction && !$callType && !$onlyWithoutLead,
         ],
         [
             'key' => 'incoming',
@@ -60,7 +58,7 @@
             'key' => 'missed',
             'label' => 'Missed',
             'tone' => 'rose',
-            'icon' => 'x',
+            'icon' => 'phone-missed',
             'params' => ['call_type' => 'missed'],
             'active' => !$direction && $callType === 'missed' && !$onlyWithoutLead,
         ],
@@ -68,23 +66,14 @@
             'key' => 'without_lead',
             'label' => 'Without Lead',
             'tone' => 'amber',
-            'icon' => 'users',
+            'icon' => 'users-round',
             'params' => ['without_lead' => 1],
             'active' => !$direction && !$callType && $onlyWithoutLead,
         ],
     ];
 
-    $directions = [
-        'incoming' => 'Incoming',
-        'outgoing' => 'Outgoing',
-    ];
-
-    $callTypes = [
-        'incoming' => 'Incoming',
-        'outgoing' => 'Outgoing',
-        'missed' => 'Missed',
-        'rejected' => 'Rejected',
-    ];
+    $directions = array_combine($directions, array_map('ucfirst', $directions));
+    $callTypes = array_combine($callTypes, array_map('ucfirst', $callTypes));
 
     $statusLabels = [
         'not_answer' => 'Not Answered',
@@ -129,10 +118,13 @@
         --muted: #515d79;
         --line: #e2e7f3;
         display: grid;
-        gap: 13px;
+        gap: 17px;
         max-width: 1560px;
         margin: 0 auto;
-        padding-bottom: 20px;
+        padding-bottom: 24px;
+        background: radial-gradient(ellipse at 94% 0%, #eae6fc, transparent 42%),
+            linear-gradient(#f0f1fd, #f5f7ff 560px);
+        border-radius: 14px;
         color: var(--ink);
         font-size: 13px;
         line-height: 1.4;
@@ -150,7 +142,7 @@
     }
 
     .dialed-report .dc-header {
-        min-height: 51px;
+        min-height: 53px;
         padding: 2px 4px 3px 10px;
         border-left: 2px solid #7746ed;
         border-radius: 3px 11px 11px 3px;
@@ -174,17 +166,17 @@
     }
 
     .dialed-report .dc-heading {
-        min-height: 35px; padding: 5px 12px;
+        min-height: 44px; padding: 7px 21px;
         background: linear-gradient(90deg, #f0efff, #eae9fc);
     }
 
     .dialed-report .dc-filter-heading, .dialed-report .dc-records-heading {
-        min-height: 41px; background: linear-gradient(90deg, #f3f5fd, #fafaff);
+        min-height: 44px; background: linear-gradient(90deg, #f3f5fd, #fafaff);
     }
 
     .dialed-report .dc-cards {
         display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
-        gap: 10px; padding: 7px 10px 9px;
+        gap: 13px;
     }
 
     .dialed-report .dc-blue {
@@ -214,8 +206,8 @@
 
     .dialed-report .dc-card {
         position: relative; isolation: isolate; overflow: hidden;
-        display: flex; align-items: center; gap: 11px;
-        min-width: 0; min-height: 67px; padding: 7px 11px;
+        display: flex; align-items: center; gap: clamp(8px, 1.1vw, 19px);
+        min-width: 0; min-height: 92px; padding: 12px clamp(8px, 1.35vw, 22px);
         border: 1px solid var(--edge); border-radius: 10px;
         background: linear-gradient(150deg, var(--light), var(--soft));
         color: var(--ink); box-shadow: 0 2px 4px #29335f0e; text-decoration: none;
@@ -230,12 +222,8 @@
     .dialed-report .dc-card:hover,
     .dialed-report .dc-card[aria-current="true"] { border-color: var(--tone); }
 
-    .dialed-report .dc-card[aria-current="true"] {
-        box-shadow: inset 0 0 0 1px var(--tone), 0 2px 4px #29335f0e;
-    }
-
     .dialed-report .dc-card-icon {
-        display: grid; place-items: center; height: 36px; flex: 0 0 36px;
+        display: grid; place-items: center; height: 45px; flex: 0 0 45px;
         border-radius: 50%; background: var(--icon-bg); color: var(--tone);
     }
 
@@ -243,13 +231,13 @@
     .dialed-report .dc-card-label { display: block; font-size: 12px; font-weight: 750; }
     .dialed-report .dc-card-count {
         display: block; margin-top: 2px; color: var(--tone);
-        font-size: 25px; font-weight: 800; line-height: 1.05;
+        font-size: 28px; font-weight: 800; line-height: 1.05;
         font-variant-numeric: tabular-nums;
     }
 
-    .dialed-report .dc-form { padding: 8px 12px 11px; }
+    .dialed-report .dc-form { padding: 10px 21px 14px; }
     .dialed-report .dc-grid {
-        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 13px;
+        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 20px;
     }
 
     .dialed-report .dc-field {
@@ -257,7 +245,7 @@
     }
 
     .dialed-report .dc-field input, .dialed-report .dc-field select {
-        width: 100%; min-width: 0; height: 34px; margin: 0; padding: 0 9px;
+        width: 100%; min-width: 0; height: 36px; margin: 0; padding: 0 9px;
         border: 1px solid #dce1ed; border-radius: 7px; background: #fff;
         color: var(--ink); font: inherit; font-size: 12px; font-weight: 500;
     }
@@ -280,7 +268,7 @@
     }
 
     .dialed-report .dc-button {
-        min-height: 34px; padding: 0 12px; border: 1px solid #dedff2;
+        min-height: 39px; padding: 0 12px; border: 1px solid #dedff2;
         border-radius: 8px; background: #fff; color: var(--ink); font-size: 12px; cursor: pointer;
     }
 
@@ -290,13 +278,11 @@
     }
 
     .dialed-report .dc-primary:hover { background: #5635d9; }
-    .dialed-report .dc-error { margin-top: 8px; color: #a62038; }
     .dialed-report .dc-chip {
         padding: 3px 9px; border-radius: 999px; background: #efebff;
         color: #39238e; font-size: 11px;
     }
 
-    .dialed-report .dc-chip .dc-icon { width: 13px; height: 13px; }
     .dialed-report .dc-records { scroll-margin-top: 76px; }
     .dialed-report .dc-scroll { overflow-x: auto; }
 
@@ -305,11 +291,11 @@
     }
 
     .dialed-report th {
-        padding: 7px 9px; background: #eceffd; color: #222d5b;
+        padding: 10px 11px; background: #eceffd; color: #222d5b;
         font-size: 10px; font-weight: 800; text-transform: uppercase; white-space: nowrap;
     }
 
-    .dialed-report td { padding: 7px 9px; border-bottom: 1px solid #edf0f7; vertical-align: middle; }
+    .dialed-report td { padding: 9px 11px; border-bottom: 1px solid #edf0f7; vertical-align: middle; }
     .dialed-report tbody tr:hover { background: #fafaff; }
     .dialed-report .dc-detail { display: block; color: var(--muted); font-size: 11px; }
     .dialed-report .dc-nowrap { white-space: nowrap; }
@@ -330,7 +316,7 @@
         outline: 2px solid #6044e8; outline-offset: 2px;
     }
 
-    @media (max-width: 1100px) {
+    @media (max-width: 1190px) {
         .dialed-report .dc-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
         .dialed-report .dc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
@@ -338,6 +324,7 @@
     @media (max-width: 600px) {
         .dialed-report { gap: 10px; }
         .dialed-report h1 { font-size: 20px; }
+        .dialed-report .dc-heading, .dialed-report .dc-form { padding-inline: 12px; }
         .dialed-report .dc-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
         .dialed-report .dc-card { min-height: 61px; gap: 7px; padding: 6px 8px; }
         .dialed-report .dc-card-icon { height: 29px; flex-basis: 29px; }
@@ -370,46 +357,21 @@
         </a>
     </header>
 
-    @foreach($sections as $section)
-        <section class="dc-panel" aria-labelledby="{{ $section['id'] }}">
-            <header class="dc-heading">
-                <div class="dc-title">
-                    <i data-lucide="{{ $section['icon'] }}" class="dc-icon dc-section-icon" aria-hidden="true"></i>
-                    <h2 id="{{ $section['id'] }}">{{ $section['title'] }}</h2>
-                </div>
-
-                <span class="dc-chip">
-                    <i data-lucide="{{ $section['badge_icon'] }}" class="dc-icon" aria-hidden="true"></i>
-                    {{ $section['badge'] }}
+    <section class="dc-cards" aria-label="Call totals">
+        @foreach($cards as $card)
+            <a href="{{ route($routeName, $cardFilters + $card['params']) }}#dialed-call-records"
+                class="dc-card dc-{{ $card['tone'] }}"
+                @if($card['active'] ?? false) aria-current="true" @endif>
+                <span class="dc-card-icon">
+                    <i data-lucide="{{ $card['icon'] }}" class="dc-icon" aria-hidden="true"></i>
                 </span>
-            </header>
-
-            <div class="dc-cards">
-                @foreach($cards as $card)
-                    @php
-                        $params = array_merge($cardFilters, $section['params'], $card['params']);
-                        $isActive = $section['active_range'] && $card['active'];
-                        $prefix = $section['is_today'] ? 'Today ' : ($card['key'] === 'total' ? '' : 'Total ');
-                    @endphp
-
-                    <a href="{{ route($routeName, $params) }}#dialed-call-records"
-                        class="dc-card dc-{{ $card['tone'] }}"
-                        @if($isActive) aria-current="true" @endif>
-                        <span class="dc-card-icon">
-                            <i data-lucide="{{ $card['icon'] }}" class="dc-icon" aria-hidden="true"></i>
-                        </span>
-
-                        <span>
-                            <span class="dc-card-label">{{ $prefix . $card['label'] }}</span>
-                            <strong class="dc-card-count">
-                                {{ number_format($section['counts'][$card['key']]) }}
-                            </strong>
-                        </span>
-                    </a>
-                @endforeach
-            </div>
-        </section>
-    @endforeach
+                <span>
+                    <span class="dc-card-label">{{ $card['label'] }}</span>
+                    <strong class="dc-card-count">{{ number_format($overviewCounts[$card['key']]) }}</strong>
+                </span>
+            </a>
+        @endforeach
+    </section>
 
     <section class="dc-panel" aria-labelledby="dialed-filters-heading">
         <header class="dc-heading dc-filter-heading">
@@ -478,25 +440,26 @@
                 <label class="dc-field">
                     Call Status
                     <input type="text" name="call_status" maxlength="255"
-                        value="{{ $callStatus }}" placeholder="completed / demo_sent">
+                        value="{{ $callStatus }}" placeholder="e.g. completed or demo_sent">
                 </label>
 
                 <label class="dc-field">
-                    From Date
+                    From Date (IST)
                     <input type="date" name="from_date" value="{{ $fromDate ?? '' }}">
                 </label>
 
                 <label class="dc-field">
-                    To Date
+                    To Date (IST)
                     <input type="date" name="to_date" value="{{ $toDate ?? '' }}">
                 </label>
 
                 <label class="dc-field">
                     Records Per Page
-                    <input type="number" name="per_page"
-                        min="1" max="{{ $maxPerPage }}" step="1" inputmode="numeric"
-                        value="{{ $perPage }}"
-                        title="Enter a whole number between 1 and {{ $maxPerPage }}">
+                    <select name="per_page">
+                        @foreach($perPageOptions as $option)
+                            <option value="{{ $option }}" @selected($perPage === $option)>{{ $option }}</option>
+                        @endforeach
+                    </select>
                 </label>
             </div>
 
@@ -511,6 +474,16 @@
                     Reset
                 </a>
 
+                <a href="{{ route($routeName, $dateToggleFilters) }}" class="dc-button">
+                    <i data-lucide="calendar-days" class="dc-icon" aria-hidden="true"></i>
+                    {{ $isToday ? 'All Time' : 'Today' }}
+                </a>
+
+                <button type="submit" name="export_dialed" value="1" class="dc-button">
+                    <i data-lucide="download" class="dc-icon" aria-hidden="true"></i>
+                    Export XLSX
+                </button>
+
                 @if($onlyWithoutLead)
                     <a href="{{ route($routeName, $clearWithoutLeadParams) }}#dialed-call-records"
                         class="dc-chip" aria-label="Clear Without Lead filter">
@@ -518,10 +491,6 @@
                     </a>
                 @endif
             </div>
-
-            @if($errors->any())
-                <div class="dc-error" role="alert">{{ $errors->first() }}</div>
-            @endif
         </form>
     </section>
 
@@ -636,7 +605,7 @@
 
                             <td>
                                 <div class="dc-remarks" title="{{ $call->remarks }}">
-                                    {{ \Illuminate\Support\Str::limit($call->remarks ?: '—', 50) }}
+                                    {{ \Illuminate\Support\Str::limit(filled($call->remarks) ? $call->remarks : '—', 60) }}
                                 </div>
                             </td>
                         </tr>
@@ -659,20 +628,4 @@
         @endif
     </section>
 </div>
-
-<script>
-    (function () {
-        function initializeDialedHistoryIcons() {
-            if (window.lucide && typeof window.lucide.createIcons === 'function') {
-                window.lucide.createIcons();
-            }
-        }
-
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', initializeDialedHistoryIcons, { once: true });
-        } else {
-            initializeDialedHistoryIcons();
-        }
-    })();
-</script>
 @endsection

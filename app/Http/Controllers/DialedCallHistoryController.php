@@ -15,17 +15,14 @@ use Maatwebsite\Excel\Facades\Excel;
 class DialedCallHistoryController extends Controller
 {
     private const REPORT_TIMEZONE = 'Asia/Kolkata';
-    private const DEFAULT_PER_PAGE = 100;
+    private const DEFAULT_PER_PAGE = 20;
     private const MAX_PER_PAGE = 500;
     private const DIRECTIONS = ['incoming', 'outgoing'];
     private const CALL_TYPES = ['incoming', 'outgoing', 'missed', 'rejected'];
 
     public function index(Request $request)
     {
-        return redirect()->route('calling-crm.index', ['tab' => 'dialed'] + $request->only([
-            'search', 'direction', 'call_type', 'call_status', 'user_id',
-            'from_date', 'to_date', 'per_page', 'without_lead', 'page',
-        ]));
+        return $this->report($request);
     }
 
     public function report(Request $request)
@@ -103,6 +100,23 @@ class DialedCallHistoryController extends Controller
             $scope->where('call_status', $filters['call_status']);
         }
 
+        if (isset($filters['from_date'])) {
+            $start = CarbonImmutable::parse($filters['from_date'], self::REPORT_TIMEZONE)
+                ->startOfDay()
+                ->setTimezone($storageTimezone);
+
+            $scope->where('call_at', '>=', $start->toDateTimeString());
+        }
+
+        if (isset($filters['to_date'])) {
+            $end = CarbonImmutable::parse($filters['to_date'], self::REPORT_TIMEZONE)
+                ->startOfDay()
+                ->addDay()
+                ->setTimezone($storageTimezone);
+
+            $scope->where('call_at', '<', $end->toDateTimeString());
+        }
+
         $query = clone $scope;
 
         foreach (['direction', 'call_type'] as $column) {
@@ -113,23 +127,6 @@ class DialedCallHistoryController extends Controller
 
         if (!empty($filters['without_lead'])) {
             $query->whereNull('lead_id');
-        }
-
-        if (isset($filters['from_date'])) {
-            $start = CarbonImmutable::parse($filters['from_date'], self::REPORT_TIMEZONE)
-                ->startOfDay()
-                ->setTimezone($storageTimezone);
-
-            $query->where('call_at', '>=', $start->toDateTimeString());
-        }
-
-        if (isset($filters['to_date'])) {
-            $end = CarbonImmutable::parse($filters['to_date'], self::REPORT_TIMEZONE)
-                ->startOfDay()
-                ->addDay()
-                ->setTimezone($storageTimezone);
-
-            $query->where('call_at', '<', $end->toDateTimeString());
         }
 
         $query->with([
@@ -157,21 +154,15 @@ class DialedCallHistoryController extends Controller
                 ->get(['id', 'name']);
         }
 
-        $todayQuery = (clone $scope)
-            ->where('call_at', '>=', $today->setTimezone($storageTimezone)->toDateTimeString())
-            ->where('call_at', '<', $today->addDay()->setTimezone($storageTimezone)->toDateTimeString());
-
-        $urlParams = ['tab' => 'dialed'] + $filters;
-
         $histories = $query
             ->orderByDesc('call_at')
             ->orderByDesc('id')
             ->paginate($filters['per_page'])
-            ->appends($urlParams)
+            ->withPath(route('dialed-call-history.index'))
+            ->appends($filters)
             ->fragment('dialed-call-records');
 
-        return view('calling-crm.history', [
-            'isDialed' => true,
+        return view('calling-crm.dialed-call-history', [
             'histories' => $histories,
             'employees' => $employees,
             'canFilterEmployees' => $canFilterEmployees,
@@ -181,10 +172,9 @@ class DialedCallHistoryController extends Controller
             'maxPerPage' => self::MAX_PER_PAGE,
             'reportTimezone' => self::REPORT_TIMEZONE,
             'today' => $today,
-            'todayCounts' => $this->countCalls($todayQuery),
-            'totalCounts' => $this->countCalls($scope),
-            'cardFilters' => Arr::except($urlParams, [
-                'direction', 'call_type', 'from_date', 'to_date', 'without_lead',
+            'overviewCounts' => $this->countCalls($scope),
+            'cardFilters' => Arr::except($filters, [
+                'direction', 'call_type', 'without_lead',
             ]),
         ]);
     }
