@@ -30,6 +30,24 @@
     }
 
     #call-reminder-alerts button { font-weight: 600; color: #3730a3; }
+
+
+    #call-reminder-alerts .call-reminder-lead-link {
+        display: block;
+        margin-bottom: 8px;
+        border-radius: 4px;
+        color: inherit;
+        text-decoration: none;
+    }
+
+    #call-reminder-alerts .call-reminder-open-label {
+        color: #3730a3;
+        font-weight: 600;
+    }
+
+    #call-reminder-alerts .call-reminder-lead-link:hover .call-reminder-open-label {
+        text-decoration: underline;
+    }
 </style>
 
 <div id="call-reminder-alerts"
@@ -54,6 +72,22 @@
 
         title.textContent = 'Call Reminder · ' + reminder.lead_name;
         message.textContent = reminder.message;
+
+        if (reminder.lead_url) {
+            const link = document.createElement('a');
+            link.className = 'call-reminder-lead-link';
+            link.href = reminder.lead_url;
+
+            const action = document.createElement('span');
+            action.className = 'call-reminder-open-label';
+            action.textContent = 'Open Lead →';
+
+            link.append(title, message, action);
+            alert.appendChild(link);
+        } else {
+            alert.append(title, message);
+        }
+
         dismiss.type = 'button';
         dismiss.textContent = 'Dismiss';
 
@@ -80,7 +114,7 @@
             }
         });
 
-        alert.append(title, message, dismiss);
+        alert.appendChild(dismiss);
         displayed.set(reminder.id, alert);
         panel.appendChild(alert);
     }

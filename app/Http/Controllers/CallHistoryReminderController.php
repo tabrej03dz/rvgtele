@@ -61,26 +61,55 @@ class CallHistoryReminderController extends Controller
 
     public function due(Request $request): JsonResponse
     {
-        abort_unless($request->user()->is_active, 403);
+        $user = $request->user();
+        abort_unless($user->is_active, 403);
 
         $reminders = DB::table('call_history_reminders')
-            ->where('user_id', $request->user()->id)
+            ->where('user_id', $user->id)
             ->whereNull('dismissed_at')
             ->where('due_at', '<=', now('UTC')->toDateTimeString())
             ->orderBy('due_at')
             ->orderBy('id')
             ->limit(10)
-            ->get(['id', 'lead_name', 'message'])
-            ->map(fn ($reminder) => [
+            ->get(['id', 'lead_id', 'lead_name', 'message']);
+
+        $leads = Lead::query()
+            ->whereIn('id', $reminders->pluck('lead_id')->unique()->values())
+            ->get(['id', 'company_id', 'assigned_to'])
+            ->keyBy('id');
+
+        $isSuperAdmin = $user->hasRole('super_admin');
+        $canViewLeadDetails = $user->can('leads.view');
+
+        $items = $reminders->map(function ($reminder) use (
+            $user,
+            $leads,
+            $isSuperAdmin,
+            $canViewLeadDetails
+        ) {
+            $lead = $leads->get($reminder->lead_id);
+            $leadUrl = null;
+
+            if ($lead && ($isSuperAdmin || (int) $lead->assigned_to === (int) $user->id)) {
+                $sameCompany = (int) $lead->company_id === (int) $user->company_id;
+
+                $leadUrl = $canViewLeadDetails && $sameCompany
+                    ? route('leads.show', ['lead' => $lead->id])
+                    : route('calling-crm.index', ['lead_id' => $lead->id]) . '#calling-leads';
+            }
+
+            return [
                 'id' => $reminder->id,
                 'lead_name' => $reminder->lead_name,
                 'message' => $reminder->message,
+                'lead_url' => $leadUrl,
                 'dismiss_url' => route('calling-crm.reminders.dismiss', [
                     'reminder' => $reminder->id,
                 ]),
-            ]);
+            ];
+        });
 
-        return response()->json(['reminders' => $reminders])
+        return response()->json(['reminders' => $items])
             ->header('Cache-Control', 'private, no-store');
     }
 

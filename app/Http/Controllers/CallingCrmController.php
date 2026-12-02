@@ -36,6 +36,7 @@ class CallingCrmController extends Controller
 
         $filters = $request->validate([
             'search' => 'nullable|string|max:255',
+            'lead_id' => ['nullable', 'integer', 'min:1'],
             'category' => 'nullable|integer|min:1',
             'status' => 'nullable|string|max:255',
             'user_id' => 'nullable|integer|min:1',
@@ -164,6 +165,10 @@ class CallingCrmController extends Controller
             ->values();
 
         $contactsQuery = clone $leadScope;
+
+        if (isset($filters['lead_id'])) {
+            $contactsQuery->whereKey((int) $filters['lead_id']);
+        }
 
         if ($search !== '') {
             $term = "%{$search}%";
