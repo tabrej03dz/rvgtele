@@ -3519,5 +3519,9 @@ document.addEventListener('DOMContentLoaded', function () {
 
 </script>
 
+@if(auth()->user()?->is_active)
+    @include('calling-crm.reminder-alerts')
+@endif
+
 </body>
 </html>

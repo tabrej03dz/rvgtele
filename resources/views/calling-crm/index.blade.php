@@ -788,6 +788,17 @@
                             </td>
 
                             <td class="cr-right">
+
+                                @if(auth()->user()->is_active)
+                                    <button type="button" class="cr-button"
+                                        data-set-call-reminder
+                                        data-reminder-url="{{ route('calling-crm.reminders.store', ['lead' => $contact->id]) }}"
+                                        data-lead-name="{{ $leadName }}"
+                                        aria-haspopup="dialog">
+                                        <i data-lucide="bell-plus" class="cr-icon" aria-hidden="true"></i>
+                                        Set Reminder
+                                    </button>
+                                @endif
                                 <button type="button" class="cr-button cr-history-button"
                                     data-history-toggle aria-controls="{{ $historyRowId }}" aria-expanded="false">
                                     <i data-lucide="history" class="cr-icon" aria-hidden="true"></i>
@@ -905,12 +916,19 @@
             </table>
         </div>
 
-        @if($contacts->hasPages())
+        
+
+            @if($contacts->hasPages())
             <div class="cr-pagination">
                 {{ $contacts->fragment('calling-leads')->onEachSide(1)->links() }}
             </div>
         @endif
     </section>
+
+    @if(auth()->user()->is_active)
+        @include('calling-crm.reminder-dialog')
+    @endif
+
 </div>
 
 <script>

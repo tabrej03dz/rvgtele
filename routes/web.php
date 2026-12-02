@@ -37,6 +37,7 @@ use App\Http\Controllers\SimpleLeadController;
 use App\Http\Controllers\WhatsappMessageTemplateController;
 use App\Http\Controllers\DialedCallHistoryController;
 use App\Http\Controllers\EmployeePushController;
+use App\Http\Controllers\CallHistoryReminderController;
 
 
 Route::view('/', 'welcome')->name('home');
@@ -78,6 +79,22 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('calling-crm', [CallingCrmController::class, 'index'])->name('calling-crm.index');
 
+
+    Route::prefix('calling-crm/reminders')
+        ->name('calling-crm.reminders.')
+        ->controller(CallHistoryReminderController::class)
+        ->group(function () {
+        Route::get('/due', 'due')->name('due');
+
+        Route::post('/leads/{lead}', 'store')
+            ->whereNumber('lead')
+            ->middleware('throttle:20,1')
+            ->name('store');
+
+        Route::post('/{reminder}/dismiss', 'dismiss')
+            ->whereNumber('reminder')
+            ->name('dismiss');
+    });
 
     // Android Dialer Call History - Web Page
     Route::get(

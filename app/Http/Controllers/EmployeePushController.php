@@ -30,6 +30,7 @@ class EmployeePushController extends Controller
     {
         $history = DB::table('employee_push_notifications as n')
             ->select('n.*')
+            ->where('n.is_call_history_reminder', false)
             ->selectSub(
                 DB::table('employee_push_recipients as r')
                     ->selectRaw('count(*)')
@@ -481,7 +482,10 @@ public function inbox(Request $request): JsonResponse
 
     private function record(int $id): object
     {
-        $item = DB::table('employee_push_notifications')->where('id', $id)->first();
+        $item = DB::table('employee_push_notifications')
+            ->where('id', $id)
+            ->where('is_call_history_reminder', false)
+            ->first();
 
         abort_if($item === null, 404);
 
@@ -519,6 +523,7 @@ public function destroy(Request $request, int $notification): RedirectResponse
     $paths = DB::transaction(function () use ($notification): array {
         $item = DB::table('employee_push_notifications')
             ->where('id', $notification)
+            ->where('is_call_history_reminder', false)
             ->lockForUpdate()
             ->first(['id', 'image_path', 'video_path']);
 
