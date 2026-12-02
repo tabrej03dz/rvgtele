@@ -11,6 +11,10 @@ class CallingReminderMessages
 {
     public function draft(string $stage, string $previous): ?string
     {
+        if ($stage === 'praise') {
+            return null;
+        }
+
         $key = config('call_idle_reminders.openai_key');
         $model = config('call_idle_reminders.openai_model');
 
@@ -21,8 +25,6 @@ class CallingReminderMessages
         $purpose = match ($stage) {
             'call_15', 'call_30', 'call_repeat' =>
                 'Politely ask the employee to resume outbound calling.',
-            'praise' =>
-                'Praise the employee and encourage consistent follow-up.',
             default =>
                 'Politely ask the employee to send demos to suitable leads.',
         };
@@ -40,16 +42,16 @@ class CallingReminderMessages
                         [
                             'role' => 'system',
                             'content' => 'Write one short, professional Hindi action sentence '
-                                .'for a CRM notification. Use at most 16 words. '
-                                .'The application supplies the factual first sentence. '
-                                .'Omit names, greetings, times, durations, numbers, '
-                                .'claims about the employee and emojis. '
-                                .'Use different wording from the previous sentence. '
-                                .'Return only the sentence.',
+                                . 'for a CRM notification. Use at most 16 words. '
+                                . 'The application supplies the factual first sentence. '
+                                . 'Omit names, greetings, times, durations, numbers, '
+                                . 'claims about the employee and emojis. '
+                                . 'Use different wording from the previous sentence. '
+                                . 'Return only the sentence.',
                         ],
                         [
                             'role' => 'user',
-                            'content' => $purpose."\nPrevious sentence: ".$previous,
+                            'content' => $purpose . "\nPrevious sentence: " . $previous,
                         ],
                     ],
                 ]);
@@ -97,24 +99,27 @@ class CallingReminderMessages
         ?string $draft,
         string $previous,
     ): array {
+        if ($stage === 'praise') {
+            $demoCount = (int) ($activity['demo_count'] ?? 0);
+
+            $message = "वाह {$name}! पिछले 1 घंटे में आपके {$demoCount} डेमो CRM में दर्ज हुए हैं। "
+                . 'बहुत बढ़िया काम! इसी तरह लीड्स का फॉलो-अप करते रहें।';
+
+            return [$message, ''];
+        }
+
         $prefix = match (true) {
-            $stage === 'praise' =>
-                "वाह {$name}! पिछले 1 घंटे में आपके {$activity['demo_count']} डेमो CRM में दर्ज हुए हैं।",
             str_starts_with($stage, 'call_') && $activity['recorded_call_seconds'] === null =>
                 "नमस्ते {$name}, आज आपकी कोई आउटगोइंग कॉल CRM में दर्ज नहीं हुई है।",
             str_starts_with($stage, 'call_') =>
-                "नमस्ते {$name}, पिछले ".$this->duration($activity['recorded_call_seconds'])
-                .' से आपकी कोई आउटगोइंग कॉल CRM में दर्ज नहीं हुई है।',
+                "नमस्ते {$name}, पिछले " . $this->duration($activity['recorded_call_seconds'])
+                . ' से आपकी कोई आउटगोइंग कॉल CRM में दर्ज नहीं हुई है।',
             default =>
-                "नमस्ते {$name}, पिछले ".$this->duration($activity['demo_seconds'])
-                .' से आपका कोई डेमो CRM में दर्ज नहीं हुआ है।',
+                "नमस्ते {$name}, पिछले " . $this->duration($activity['demo_seconds'])
+                . ' से आपका कोई डेमो CRM में दर्ज नहीं हुआ है।',
         };
 
         $fallbacks = match (true) {
-            $stage === 'praise' => [
-                'बहुत बढ़िया काम, इसी तरह लीड्स का फॉलो-अप करते रहें।',
-                'शानदार प्रयास, डेमो के बाद अगला फॉलो-अप भी तय करें।',
-            ],
             str_starts_with($stage, 'call_') => [
                 'कृपया अपनी अगली लीड को कॉल करके काम आगे बढ़ाएँ।',
                 'अपनी कॉलिंग सूची खोलें और अगली लीड से संपर्क करें।',
@@ -127,7 +132,7 @@ class CallingReminderMessages
 
         foreach (array_filter([$draft, ...$fallbacks]) as $line) {
             if ($this->normalize($line) !== $this->normalize($previous)) {
-                return [$prefix.' '.$line, $line];
+                return [$prefix . ' ' . $line, $line];
             }
         }
 
