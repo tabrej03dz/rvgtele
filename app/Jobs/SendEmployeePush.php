@@ -3,15 +3,16 @@
 namespace App\Jobs;
 
 use App\Models\DeviceToken;
+use App\Models\User;
+use App\Services\CallingActivityService;
+use App\Services\EmployeePushAudit;
 use App\Services\FirebasePushService;
+use App\Services\HrmsAttendanceService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Facades\DB;
-use RuntimeException;
-use App\Models\User;
-use App\Services\HrmsAttendanceService;
-use App\Services\CallingActivityService;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 
 class SendEmployeePush implements ShouldQueue
 {
@@ -30,8 +31,8 @@ class SendEmployeePush implements ShouldQueue
         FirebasePushService $firebase,
         HrmsAttendanceService $attendance,
         CallingActivityService $activity,
-    ): void
-    {
+        EmployeePushAudit $audit,
+    ): void {
         $device = DeviceToken::query()
             ->whereKey($this->deviceId)
             ->where('user_id', $this->userId)
@@ -46,12 +47,18 @@ class SendEmployeePush implements ShouldQueue
             ->join('employee_push_recipients as r', 'r.notification_id', '=', 'n.id')
             ->where('n.id', $this->notificationId)
             ->where('r.user_id', $this->userId)
-            ->first(['n.message', 'n.image_path', 'n.video_path']);
+            ->first([
+                'n.message',
+                'n.image_path',
+                'n.video_path',
+                'n.is_admin_copy',
+            ]);
 
         if (!$notification) {
             return;
         }
 
+        $isAdminCopy = (bool) $notification->is_admin_copy;
         $body = $notification->message;
 
         if ($body === '') {
@@ -63,6 +70,53 @@ class SendEmployeePush implements ShouldQueue
             };
         }
 
+        if ($isAdminCopy) {
+            $isActiveAdmin = User::role('super_admin')
+                ->whereKey($this->userId)
+                ->where('users.is_active', 1)
+                ->exists();
+
+            if (!$isActiveAdmin) {
+                return;
+            }
+        } elseif (!$this->employeeCanReceive($attendance, $activity)) {
+            return;
+        }
+
+        $result = $firebase->sendToToken(
+            deviceToken: $device->token,
+            title: $isAdminCopy ? 'TeleCRM · Employee Notification Sent' : 'TeleCRM',
+            body: $body,
+            data: [
+                'type' => 'employee_notification',
+                'notification_id' => (string) $this->notificationId,
+            ],
+            androidChannel: 'employee_notifications',
+            androidClickAction: null,
+        );
+
+        if ($result['success'] ?? false) {
+            if (!$isAdminCopy) {
+                $audit->record($this->notificationId, $this->userId, $body);
+            }
+
+            return;
+        }
+
+        if (!($result['invalid_token'] ?? false)) {
+            throw new RuntimeException(sprintf(
+                'Employee notification %d failed for device %d. FCM status: %s.',
+                $this->notificationId,
+                $this->deviceId,
+                $result['status'] ?? 'unknown',
+            ));
+        }
+    }
+
+    private function employeeCanReceive(
+        HrmsAttendanceService $attendance,
+        CallingActivityService $activity,
+    ): bool {
         $hrmsId = User::query()
             ->whereKey($this->userId)
             ->where('is_active', 1)
@@ -77,7 +131,7 @@ class SendEmployeePush implements ShouldQueue
                 'reason' => $working === null ? 'hrms_unavailable' : 'not_working',
             ]);
 
-            return;
+            return false;
         }
 
         if ($this->activityGuard !== null
@@ -88,28 +142,9 @@ class SendEmployeePush implements ShouldQueue
                 'stage' => $this->activityGuard['stage'],
             ]);
 
-            return;
+            return false;
         }
 
-        $result = $firebase->sendToToken(
-            deviceToken: $device->token,
-            title: 'TeleCRM',
-            body: $body,
-            data: [
-                'type' => 'employee_notification',
-                'notification_id' => (string) $this->notificationId,
-            ],
-            androidChannel: 'employee_notifications',
-            androidClickAction: null,
-        );
-
-        if (!($result['success'] ?? false) && !($result['invalid_token'] ?? false)) {
-            throw new RuntimeException(sprintf(
-                'Employee notification %d failed for device %d. FCM status: %s.',
-                $this->notificationId,
-                $this->deviceId,
-                $result['status'] ?? 'unknown',
-            ));
-        }
+        return true;
     }
 }

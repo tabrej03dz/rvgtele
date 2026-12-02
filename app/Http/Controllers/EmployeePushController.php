@@ -238,12 +238,73 @@ class EmployeePushController extends Controller
             ->with($delivery['failed'] > 0 ? 'error' : 'success', $notice);
     }
 
+// private function sendPushesDirectly(
+//     int $notificationId,
+//     string $message,
+//     array $attachments,
+// ): array {
+//     $firebase = app(FirebasePushService::class);
+
+//     $body = $message !== '' ? $message : match (true) {
+//         filled($attachments['image'] ?? null) && filled($attachments['video'] ?? null) =>
+//             'New image and video. Tap to open.',
+//         filled($attachments['video'] ?? null) => 'New video. Tap to open.',
+//         default => 'New image. Tap to open.',
+//     };
+
+//     $delivery = [
+//         'devices' => 0,
+//         'accepted' => 0,
+//         'failed' => 0,
+//     ];
+
+//     DeviceToken::query()
+//         ->whereIn('user_id', DB::table('employee_push_recipients')
+//             ->where('notification_id', $notificationId)
+//             ->select('user_id'))
+//         ->whereIn('platform', ['android', 'ios'])
+//         ->whereNotNull('token')
+//         ->where('token', '<>', '')
+//         ->select(['id', 'token'])
+//         ->chunkById(100, function (Collection $devices) use (
+//             $firebase,
+//             $notificationId,
+//             $body,
+//             &$delivery,
+//         ): void {
+//             foreach ($devices as $device) {
+//                 $delivery['devices']++;
+
+//                 $result = $firebase->sendToToken(
+//                     deviceToken: $device->token,
+//                     title: 'TeleCRM',
+//                     body: $body,
+//                     data: [
+//                         'type' => 'employee_notification',
+//                         'notification_id' => (string) $notificationId,
+//                     ],
+//                     androidChannel: 'employee_notifications',
+//                     androidClickAction: null,
+//                 );
+
+//                 if ($result['success'] ?? false) {
+//                     $delivery['accepted']++;
+//                 } else {
+//                     $delivery['failed']++;
+//                 }
+//             }
+//         });
+
+//     return $delivery;
+// }
+
 private function sendPushesDirectly(
     int $notificationId,
     string $message,
     array $attachments,
 ): array {
     $firebase = app(FirebasePushService::class);
+    $audit = app(EmployeePushAudit::class);
 
     $body = $message !== '' ? $message : match (true) {
         filled($attachments['image'] ?? null) && filled($attachments['video'] ?? null) =>
@@ -265,9 +326,10 @@ private function sendPushesDirectly(
         ->whereIn('platform', ['android', 'ios'])
         ->whereNotNull('token')
         ->where('token', '<>', '')
-        ->select(['id', 'token'])
+        ->select(['id', 'user_id', 'token'])
         ->chunkById(100, function (Collection $devices) use (
             $firebase,
+            $audit,
             $notificationId,
             $body,
             &$delivery,
@@ -289,6 +351,7 @@ private function sendPushesDirectly(
 
                 if ($result['success'] ?? false) {
                     $delivery['accepted']++;
+                    $audit->record($notificationId, (int) $device->user_id, $body);
                 } else {
                     $delivery['failed']++;
                 }
@@ -303,6 +366,10 @@ public function inbox(Request $request): JsonResponse
     $notifications = DB::table('employee_push_recipients as r')
         ->join('employee_push_notifications as n', 'n.id', '=', 'r.notification_id')
         ->where('r.user_id', $request->user()->id)
+        ->when(
+            !$this->canReadAdminCopies($request->user()),
+            fn ($query) => $query->where('n.is_admin_copy', false)
+        )
         ->orderByDesc('n.id')
         ->paginate(20, [
             'n.id',
@@ -395,11 +462,20 @@ public function inbox(Request $request): JsonResponse
             ->join('employee_push_recipients as r', 'r.notification_id', '=', 'n.id')
             ->where('n.id', $id)
             ->where('r.user_id', $request->user()->id)
+            ->when(
+                !$this->canReadAdminCopies($request->user()),
+                fn ($query) => $query->where('n.is_admin_copy', false)
+            )
             ->first(['n.id', 'n.message', 'n.image_path', 'n.video_path', 'n.created_at']);
 
         abort_if($item === null, 404);
 
         return $item;
+    }
+
+    private function canReadAdminCopies(User $user): bool
+    {
+        return (bool) $user->is_active && $user->hasRole('super_admin');
     }
 
     private function record(int $id): object
