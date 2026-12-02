@@ -41,6 +41,7 @@
 
     $statusLabels = [
         'answered' => 'Answered',
+        'no_answer' => 'Not Answered',
         'not_answer' => 'Not Answered',
         'not_answered' => 'Not Answered',
         'busy' => 'Busy',
@@ -51,6 +52,9 @@
 
     $statusColors = [
         'answered' => 'green',
+        'completed' => 'green',
+        'missed' => 'rose',
+        'no_answer' => 'amber',
         'converted' => 'green',
         'not_answer' => 'amber',
         'not_answered' => 'amber',
@@ -83,6 +87,9 @@
     $reportDate = static fn ($value) => $value
         ? \Carbon\CarbonImmutable::parse($value, $storageTimezone)->setTimezone($reportTimezone)
         : null;
+
+    $isDialedCall = static fn ($call) => (string) $call->mobile !== ''
+        && in_array($call->direction, ['incoming', 'outgoing'], true);
 
     $indexUrl = route('calling-crm.index');
     $createRoute = 'calling-crm.create';
@@ -410,7 +417,7 @@
                 Lead Call History
             </a>
 
-            <a href="{{ route('calling-crm.index', ['tab' => 'dialed']) }}"
+            <a href="{{ route('dialed-call-history.index') }}"
                 class="cr-button">
                 <i data-lucide="phone-outgoing" class="cr-icon" aria-hidden="true"></i>
                 Dialed Call History
@@ -655,7 +662,7 @@
                 @if($filterByHistory)
                     {{ $dateRanges[$dateRange] }} · {{ $selectedStatus ? $statusLabel($selectedStatus) : 'All Calls' }}
                 @else
-                    Non-Pending Leads
+                    CRM &amp; Dialer Calls
                 @endif
             </span>
         </header>
@@ -698,6 +705,7 @@
                                 }
                             )->values();
 
+                            $hasDialedCalls = $histories->contains($isDialedCall);
                             $latestDuration = $formatDuration($histories->first()?->call_duration);
                         @endphp
 
@@ -712,6 +720,9 @@
                                     <div>
                                         <strong class="cr-name" title="{{ $leadName }}">{{ $leadName }}</strong>
                                         <span class="cr-detail">Lead ID: {{ $contact->id }}</span>
+                                        @if($hasDialedCalls)
+                                            <span class="cr-badge cr-blue">Dialer</span>
+                                        @endif
                                     </div>
                                 </div>
                             </td>
@@ -812,6 +823,10 @@
                                             @forelse($histories as $history)
                                                 @php
                                                     $historyStatus = (string) $history->call_status;
+                                                    $isDialed = $isDialedCall($history);
+                                                    $dialerType = $isDialed
+                                                        ? ucfirst($history->call_type ?: $history->direction)
+                                                        : null;
                                                     $callDate = $reportDate($history->call_at ?? $history->created_at);
                                                     $recordingUrl = $history->recording
                                                         ? asset('storage/' . ltrim($history->recording, '/'))
@@ -830,6 +845,10 @@
                                                         <span class="cr-badge cr-status cr-{{ $statusColors[$historyStatus] ?? 'neutral' }}">
                                                             {{ $statusLabel($historyStatus) }}
                                                         </span>
+                                                        @if($isDialed)
+                                                            <span class="cr-detail">Dialer · {{ $dialerType }}</span>
+                                                            <span class="cr-detail">{{ $history->mobile }}</span>
+                                                        @endif
                                                     </td>
 
                                                     <td>

@@ -18,7 +18,7 @@ class CallingCrmController extends Controller
 {
     private const DEFAULT_PER_PAGE = 100;
     private const MAX_PER_PAGE = 500;
-    private const NOT_ANSWERED_STATUSES = ['not_answered', 'not_answer'];
+    private const NOT_ANSWERED_STATUSES = ['not_answered', 'not_answer', 'no_answer'];
 
     public function index(Request $request, DialedCallHistoryController $dialedHistory)
     {
@@ -84,8 +84,15 @@ class CallingCrmController extends Controller
         $tomorrow = $today->addDay();
 
         $baseQuery = Lead::query()
-            ->whereNotNull('call_status')
-            ->where('call_status', '!=', 'pending');
+            ->where(function (Builder $leads) {
+                $leads->where(function (Builder $handledLeads) {
+                    $handledLeads->whereNotNull('leads.call_status')
+                        ->where('leads.call_status', '!=', 'pending');
+                })->orWhereHas(
+                    'callHistories',
+                    fn (Builder $calls) => $this->dialedCalls($calls)
+                );
+            });
 
         if (!$isSuperAdmin) {
             $baseQuery->where('assigned_to', $user->id);
@@ -159,12 +166,17 @@ class CallingCrmController extends Controller
         $contactsQuery = clone $leadScope;
 
         if ($search !== '') {
-            $contactsQuery->where(function (Builder $query) use ($search) {
-                $query->where('name', 'like', "%{$search}%")
-                    ->orWhere('mobile', 'like', "%{$search}%");
+            $term = "%{$search}%";
+
+            $contactsQuery->where(function (Builder $query) use ($search, $term) {
+                $query->where('leads.name', 'like', $term)
+                    ->orWhere('leads.mobile', 'like', $term)
+                    ->orWhereHas('callHistories', fn (Builder $calls) => $this
+                        ->dialedCalls($calls)
+                        ->where('call_histories.mobile', 'like', $term));
 
                 if (ctype_digit($search)) {
-                    $query->orWhere('id', (int) $search);
+                    $query->orWhere('leads.id', (int) $search);
                 }
             });
         }
@@ -241,8 +253,7 @@ class CallingCrmController extends Controller
             $cardFilters['user_id'] = $selectedUserId;
         }
 
-        return view('calling-crm.history', [
-            'isDialed' => false,
+        return view('calling-crm.index', [
             'title' => 'Calling CRM',
             'contacts' => $contacts,
             'categories' => $categories,
@@ -266,9 +277,16 @@ class CallingCrmController extends Controller
         ]);
     }
 
+    private function dialedCalls(Builder $query): Builder
+    {
+        return $query->whereNotNull('call_histories.mobile')
+            ->where('call_histories.mobile', '!=', '')
+            ->whereIn('call_histories.direction', ['incoming', 'outgoing']);
+    }
+
     private function normalizeStatus(?string $status): ?string
     {
-        return $status === 'not_answer' ? 'not_answered' : $status;
+        return in_array($status, self::NOT_ANSWERED_STATUSES, true) ? 'not_answered' : $status;
     }
 
     private function applyStatus(Builder $query, ?string $status): void
@@ -324,8 +342,7 @@ class CallingCrmController extends Controller
         return [
             'demo_sent' => (int) $counts->get('demo_sent', 0),
             'total' => (int) $counts->sum(),
-            'not_answered' => (int) $counts->get('not_answered', 0)
-                + (int) $counts->get('not_answer', 0),
+            'not_answered' => (int) $counts->only(self::NOT_ANSWERED_STATUSES)->sum(),
             'not_interested' => (int) $counts->get('not_interested', 0),
         ];
     }
