@@ -382,6 +382,7 @@
                     ['Simple Leads', 'simple-leads.index', 'simple-leads.*', 'leads.view', 'users'],
                 ],
                 'Workspace' => [
+                    ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', null, 'calendar-clock'],
                     ['Manage Leads', 'manage.leads.index', 'manage.leads.*', 'manage.leads.view', 'contact-round'],
                     ['Leads', 'leads.index', 'leads.*', 'leads.view', 'users'],
                     ['Data', 'data.index', 'data.*', 'data.view', 'database'],

@@ -38,6 +38,7 @@ use App\Http\Controllers\WhatsappMessageTemplateController;
 use App\Http\Controllers\DialedCallHistoryController;
 use App\Http\Controllers\EmployeePushController;
 use App\Http\Controllers\CallHistoryReminderController;
+use App\Http\Controllers\RenewalLeadController;
 
 
 Route::view('/', 'welcome')->name('home');
@@ -46,6 +47,18 @@ Route::get('mobile-apks/{mobileApk}/download', [MobileApkController::class, 'dow
                 ->name('mobile-apks.download');
 
 Route::middleware(['auth'])->group(function () {
+
+
+    Route::prefix('renewal-leads')
+        ->name('renewal-leads.')
+        ->controller(RenewalLeadController::class)
+        ->group(function () {
+            Route::get('/', 'index')->name('index');
+
+            Route::get('/{renewalLead}', 'show')
+                ->whereNumber('renewalLead')
+                ->name('show');
+        });
 
 
         Route::middleware('role:super_admin')
