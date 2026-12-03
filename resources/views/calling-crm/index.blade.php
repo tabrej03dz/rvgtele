@@ -1,34 +1,10 @@
 @extends('layouts.crm')
 
-@section('title', $title)
+@section('title', 'Call History')
 
 @section('content')
-@php
-    $overviewCards = [
-        ['demo_sent', 'Today Demo Sent', 'Total Demo Sent', 'send', 'green', 'demo_sent'],
-        ['total', 'Today Total Calling', 'Total Calling', 'phone', 'blue', null],
-        ['not_answered', 'Today Not Answered', 'Total Not Answered', 'phone-missed', 'amber', 'not_answered'],
-        ['not_interested', 'Today Not Interested', 'Total Not Interested', 'ban', 'rose', 'not_interested'],
-    ];
 
-    $overviewSections = [
-        [
-            'title' => "Today's Calling Overview",
-            'icon' => 'calendar-days',
-            'badge' => $today->format('d M Y, l'),
-            'badgeIcon' => 'calendar',
-            'counts' => $todayOverview,
-            'range' => 'today',
-        ],
-        [
-            'title' => 'Overall Calling Overview',
-            'icon' => 'bar-chart-3',
-            'badge' => 'All Time (Complete Data)',
-            'badgeIcon' => 'layers',
-            'counts' => $overallOverview,
-            'range' => 'all',
-        ],
-    ];
+@php
 
     $dateRanges = [
         'all' => 'All Time',
@@ -41,40 +17,95 @@
 
     $statusLabels = [
         'answered' => 'Answered',
-        'no_answer' => 'Not Answered',
-        'not_answer' => 'Not Answered',
+        'completed' => 'Completed',
         'not_answered' => 'Not Answered',
-        'busy' => 'Busy',
+        'not_answer' => 'Not Answered',
+        'no_answer' => 'Not Answered',
         'demo_sent' => 'Demo Sent',
         'not_interested' => 'Not Interested',
+        'busy' => 'Busy',
+        'missed' => 'Missed',
+        'rejected' => 'Rejected',
+        'pending' => 'Pending',
         'converted' => 'Converted',
     ];
 
     $statusColors = [
         'answered' => 'green',
         'completed' => 'green',
-        'missed' => 'rose',
-        'no_answer' => 'amber',
+        'demo_sent' => 'green',
         'converted' => 'green',
-        'not_answer' => 'amber',
         'not_answered' => 'amber',
+        'not_answer' => 'amber',
+        'no_answer' => 'amber',
+        'missed' => 'amber',
         'busy' => 'amber',
-        'demo_sent' => 'blue',
-        'not_interested' => 'rose',
+        'not_interested' => 'red',
+        'rejected' => 'red',
+        'pending' => 'gray',
     ];
 
-    $statusLabel = static function ($value) use ($statusLabels) {
-        $value = (string) $value;
+    $overviewCards = [
+        [
+            'key' => 'demo_sent',
+            'label' => 'Demo Sent',
+            'status' => 'demo_sent',
+            'color' => 'green',
+            'icon' => 'send',
+        ],
+        [
+            'key' => 'total',
+            'label' => 'Total Calling',
+            'status' => null,
+            'color' => 'blue',
+            'icon' => 'phone',
+        ],
+        [
+            'key' => 'not_answered',
+            'label' => 'Not Answered',
+            'status' => 'not_answered',
+            'color' => 'amber',
+            'icon' => 'phone-missed',
+        ],
+        [
+            'key' => 'not_interested',
+            'label' => 'Not Interested',
+            'status' => 'not_interested',
+            'color' => 'red',
+            'icon' => 'ban',
+        ],
+    ];
 
-        return $statusLabels[$value] ?? (ucwords(str_replace('_', ' ', $value)) ?: 'Unknown');
-    };
+    $overviewSections = [
+        [
+            'title' => "Today's Calling Overview",
+            'range' => 'today',
+            'counts' => $todayOverview,
+        ],
+        [
+            'title' => 'Overall Calling Overview',
+            'range' => 'all',
+            'counts' => $overallOverview,
+        ],
+    ];
 
-    $formatDuration = static function ($seconds) {
-        if ($seconds === null || !is_numeric($seconds)) {
+    $statusLabel = function ($status) use ($statusLabels) {
+
+        if (!$status) {
             return '—';
         }
 
-        $seconds = max(0, (int) $seconds);
+        return $statusLabels[$status]
+            ?? ucwords(str_replace('_', ' ', $status));
+    };
+
+    $formatDuration = function ($duration) {
+
+        if ($duration === null) {
+            return '—';
+        }
+
+        $seconds = max(0, (int) $duration);
 
         return sprintf(
             '%02d:%02d:%02d',
@@ -84,964 +115,1757 @@
         );
     };
 
-    $reportDate = static fn ($value) => $value
-        ? \Carbon\CarbonImmutable::parse($value, $storageTimezone)->setTimezone($reportTimezone)
-        : null;
+    $isDialedCall = function ($call) {
 
-    $isDialedCall = static fn ($call) => (string) $call->mobile !== ''
-        && in_array($call->direction, ['incoming', 'outgoing'], true);
+        return filled($call->mobile)
+            && in_array(
+                $call->direction,
+                ['incoming', 'outgoing'],
+                true
+            );
+    };
 
-    $indexUrl = route('calling-crm.index');
-    $createRoute = 'calling-crm.create';
-    $createUrl = \Illuminate\Support\Facades\Route::has($createRoute)
-        ? route($createRoute)
-        : null;
 @endphp
 
 <style>
+
     .calling-report {
-        --ink: #101936;
-        --muted: #53617c;
-        --blue: #1736bd;
-        --border: #e0e6f3;
         display: grid;
+        gap: 16px;
+        color: #18233c;
+    }
+
+    .calling-report * {
+        box-sizing: border-box;
+    }
+
+    .calling-report .cr-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
         gap: 12px;
-        max-width: 1560px;
-        margin: 0 auto;
-        color: var(--ink);
+    }
+
+    .calling-report .cr-title {
+        font-size: 24px;
+        font-weight: 750;
+        margin: 0;
+    }
+
+    .calling-report .cr-subtitle {
         font-size: 13px;
-        line-height: 1.4;
+        color: #64748b;
+        margin: 4px 0 0;
     }
-
-    .calling-report h1, .calling-report h2,
-    .calling-report h3, .calling-report p { margin: 0; }
-    .calling-report h1 { font-size: 23px; font-weight: 800; line-height: 1.15; }
-    .calling-report h2 { font-size: 16px; font-weight: 800; }
-    .calling-report .cr-icon { display: inline-block; width: 16px; height: 16px; flex: none; }
-    .calling-report .cr-heading-icon { width: 21px; height: 21px; color: #4325d5; }
-    .calling-report .cr-hero-icon { width: 33px; height: 33px; color: #4924dc; }
-    .calling-report .cr-hero, .calling-report .cr-strip, .calling-report .cr-list-header {
-        display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    }
-
-    .calling-report .cr-hero { min-height: 50px; padding: 0 2px; }
-    .calling-report .cr-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
-    .calling-report .cr-subtitle { color: var(--muted); font-size: 12px; }
 
     .calling-report .cr-panel {
-        min-width: 0; padding: 10px 12px; border: 1px solid var(--border);
-        border-radius: 13px; background: #fff; box-shadow: 0 2px 6px #253a7010;
+        border: 1px solid #e1e7ef;
+        background: #fff;
+        border-radius: 12px;
+        overflow: hidden;
     }
 
-    .calling-report .cr-strip {
-        flex-wrap: wrap; min-height: 32px; margin-bottom: 9px; padding: 3px 8px;
-        border-radius: 8px; background: linear-gradient(90deg, #f1f3ff, #e8ecfb);
+    .calling-report .cr-panel-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        padding: 12px 16px;
+        gap: 10px;
+        border-bottom: 1px solid #e9eef5;
     }
 
-    .calling-report .cr-chip, .calling-report .cr-button, .calling-report .cr-badge {
-        display: inline-flex; align-items: center; justify-content: center;
-        gap: 6px; white-space: nowrap; font-weight: 700;
-    }
-
-    .calling-report .cr-chip {
-        padding: 3px 9px; border: 1px solid #dee5fc; border-radius: 999px;
-        background: #f8faff; color: #213260; font-size: 11px;
-    }
-
-    .calling-report .cr-chip .cr-icon, .calling-report .cr-badge .cr-icon {
-        width: 13px; height: 13px;
+    .calling-report .cr-panel-title {
+        font-size: 15px;
+        font-weight: 700;
+        margin: 0;
     }
 
     .calling-report .cr-cards {
-        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
-    }
-
-    .calling-report .cr-green {
-        --tone: #125735; --light: #f6fdf9; --soft: #e6f8ee; --edge: #d4eddf;
-        --accent: #0d9a53; --wave: #d8f3e1;
-    }
-
-    .calling-report .cr-blue {
-        --tone: #1739ae; --light: #f6faff; --soft: #eaf2ff; --edge: #d7e5fc;
-        --accent: #2563eb; --wave: #d6e7ff;
-    }
-
-    .calling-report .cr-amber {
-        --tone: #974013; --light: #fffcf6; --soft: #fff2dc; --edge: #f5dfbb;
-        --accent: #d56b0c; --wave: #ffebc5;
-    }
-
-    .calling-report .cr-rose {
-        --tone: #a51c3a; --light: #fff8fb; --soft: #fce9ef; --edge: #f5d5e0;
-        --accent: #df345b; --wave: #f8d6e2;
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        padding: 12px;
     }
 
     .calling-report .cr-card {
-        position: relative; isolation: isolate; overflow: hidden;
-        display: flex; align-items: center; gap: 10px;
-        min-height: 62px; padding: 6px 11px; border: 1px solid var(--edge);
-        border-radius: 10px; background: linear-gradient(var(--light), var(--soft));
-        color: var(--tone); text-decoration: none; cursor: pointer;
-        transition: border-color .15s ease, box-shadow .15s ease;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border: 1px solid #e3e9f1;
+        border-radius: 10px;
+        padding: 14px;
+        min-width: 0;
+        text-decoration: none;
+        color: inherit;
+        transition: 0.2s;
     }
 
-    .calling-report .cr-card:hover { border-color: var(--accent); }
-    .calling-report .cr-card[aria-current="true"] {
-        border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent);
+    .calling-report .cr-card:hover {
+        border-color: #818cf8;
+        transform: translateY(-2px);
     }
 
-    .calling-report .cr-card::after {
-        position: absolute; z-index: -1; right: -14px; bottom: -35px;
-        width: 102px; height: 60px; border-radius: 65% 44% 0 0;
-        transform: rotate(-12deg); background: var(--wave); content: "";
+    .calling-report .cr-card-label {
+        color: #64748b;
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .calling-report .cr-card-number {
+        display: block;
+        font-size: 25px;
+        line-height: 1.3;
+        font-weight: 750;
+        margin-top: 4px;
     }
 
     .calling-report .cr-card-icon {
-        display: grid; place-items: center; flex: 0 0 32px; height: 32px;
-        border-radius: 50%; background: var(--accent); color: #fff;
+        padding: 10px;
+        border-radius: 10px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
     }
 
-    .calling-report .cr-card-label { display: block; font-size: 12px; font-weight: 750; }
-    .calling-report .cr-card-value {
-        display: block; font-size: 25px; font-weight: 800; line-height: 1.1;
-        font-variant-numeric: tabular-nums;
+    .calling-report .cr-green {
+        color: #15803d;
+        background: #dcfce7;
     }
 
-    .calling-report .cr-filters > .cr-title { margin-bottom: 5px; }
-    .calling-report .cr-form {
+    .calling-report .cr-blue {
+        color: #1d4ed8;
+        background: #dbeafe;
+    }
+
+    .calling-report .cr-amber {
+        color: #92400e;
+        background: #fef3c7;
+    }
+
+    .calling-report .cr-red {
+        color: #b91c1c;
+        background: #fee2e2;
+    }
+
+    .calling-report .cr-gray {
+        color: #475569;
+        background: #f1f5f9;
+    }
+
+    .calling-report .cr-filters {
         display: grid;
-        align-items: end;
-        gap: 8px;
-        grid-template-columns: minmax(150px, 1.65fr) repeat(4, minmax(96px, 1fr))
-            minmax(105px, .85fr) auto;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        padding: 16px;
     }
 
     .calling-report .cr-field {
-        display: grid; gap: 3px; min-width: 0; font-size: 11px; font-weight: 750;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
     }
 
-    .calling-report .cr-search { position: relative; min-width: 0; }
-    .calling-report .cr-search .cr-icon {
-        position: absolute; top: 9px; left: 9px; color: var(--muted); pointer-events: none;
+    .calling-report .cr-field label {
+        font-size: 12px;
+        font-weight: 650;
+        color: #475569;
     }
 
-    .calling-report .cr-search input { padding-left: 31px; }
-    .calling-report input, .calling-report select {
-        box-sizing: border-box; width: 100%; min-width: 0; height: 34px;
-        padding: 0 8px; border: 1px solid #d9e1f0; border-radius: 8px;
-        background-color: #fff; color: var(--ink); font: inherit; font-size: 12px;
+    .calling-report .cr-input {
+        width: 100%;
+        border: 1px solid #dce3ec;
+        border-radius: 7px;
+        background: #fff;
+        min-height: 36px;
+        padding: 7px 10px;
+        font-size: 13px;
+        outline: none;
     }
 
-    .calling-report select { padding-right: 24px; }
-    .calling-report input[readonly] { background-color: #f5f7fc; }
-    .calling-report .cr-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-    .calling-report .cr-button {
-        min-height: 34px; padding: 0 10px; border: 1px solid #c6d3f7;
-        border-radius: 8px; background: #f3f7ff; color: var(--blue);
-        font-size: 12px; text-decoration: none; cursor: pointer;
+    .calling-report .cr-input:focus {
+        border-color: #6366f1;
+        box-shadow: 0 0 0 2px #6366f120;
     }
 
-    .calling-report .cr-button:hover { background: #e8efff; }
-    .calling-report .cr-primary { background: #131c51; border-color: #131c51; color: #fff; }
-    .calling-report .cr-primary:hover { background: #23347c; }
-    .calling-report .cr-reset { background: #fff; color: var(--ink); }
-    .calling-report .cr-error { margin-top: 7px; color: #a51c3a; }
-
-    .calling-report .cr-list { padding: 0; overflow: hidden; scroll-margin-top: 76px; }
-    .calling-report .cr-list-header { padding: 9px 12px; }
-    .calling-report .cr-scroll { overflow-x: auto; }
-    .calling-report table { width: 100%; border-collapse: collapse; text-align: left; }
-    .calling-report .cr-leads { min-width: 930px; font-size: 12px; }
-    .calling-report th {
-        padding: 7px 8px; background: #eef2fe; color: #243356;
-        font-size: 10px; font-weight: 800; text-transform: uppercase; white-space: nowrap;
-    }
-
-    .calling-report td {
-        padding: 6px 8px; border-bottom: 1px solid #eef2f8; vertical-align: middle;
-    }
-
-    .calling-report .cr-row:hover { background: #f8faff; }
-    .calling-report .cr-right { text-align: right; }
-    .calling-report .cr-person { display: flex; align-items: center; gap: 7px; line-height: 1.2; }
-    .calling-report .cr-avatar {
-        display: grid; place-items: center; flex: 0 0 28px; height: 28px;
-        border-radius: 8px; background: #e9f0ff; color: #1739c0; font-weight: 800;
-    }
-
-    .calling-report .cr-user-avatar { border-radius: 50%; background: #eeebff; color: #4933b7; }
-    .calling-report .cr-name {
-        display: block; max-width: clamp(112px, 12vw, 198px); overflow: hidden;
-        text-overflow: ellipsis; white-space: nowrap; font-weight: 750;
-    }
-
-    .calling-report .cr-user-name { max-width: 110px; }
-    .calling-report .cr-detail { display: block; color: var(--muted); font-size: 10px; white-space: nowrap; }
-    .calling-report .cr-mobile { color: var(--blue); font-weight: 750; white-space: nowrap; }
-    .calling-report .cr-mobile:hover { text-decoration: underline; }
-    .calling-report .cr-badge {
-        padding: 2px 7px; border: 1px solid var(--edge, #e5eaf6);
-        border-radius: 7px; background: var(--soft, #edf0f9);
-        color: var(--tone, var(--ink)); font-size: 11px;
-    }
-
-    .calling-report .cr-status { border-radius: 999px; }
-    .calling-report .cr-category {
-        display: inline-block; max-width: 105px; overflow: hidden;
-        text-overflow: ellipsis; vertical-align: middle;
-    }
-
-    .calling-report .cr-count { background: #eeebff; color: #4330ac; }
-    .calling-report .cr-history-button { min-height: 27px; padding: 0 7px; font-size: 11px; }
-    .calling-report .cr-history-button .cr-icon { width: 13px; height: 13px; }
-    .calling-report [data-history-row][hidden] { display: none; }
-    .calling-report .cr-history-wrap { background: #f7f9ff; }
-    .calling-report .cr-history-wrap > td { padding: 10px; }
-    .calling-report .cr-history-panel {
-        overflow: hidden; border: 1px solid var(--border); border-radius: 9px; background: #fff;
-    }
-
-    .calling-report .cr-history-title { padding: 8px 10px; background: #f2f5ff; }
-    .calling-report .cr-history-table { min-width: 790px; }
-    .calling-report .cr-remarks { min-width: 150px; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .calling-report audio { width: 190px; height: 32px; }
-    .calling-report .cr-recording-link { display: block; color: var(--blue); font-size: 11px; }
-    .calling-report .cr-empty { padding: 22px 12px; text-align: center; }
-    .calling-report .cr-pagination { padding: 8px 12px; }
-    .calling-report :is(button, a, input, select, [tabindex]):focus-visible {
-        outline: 2px solid #3d53dc; outline-offset: 2px;
-    }
-
-    @media (max-width: 1280px) {
-        .calling-report .cr-form { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    }
-
-    @media (max-width: 820px) {
-        .calling-report .cr-cards, .calling-report .cr-form {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-    }
-
-    @media (max-width: 480px) {
-        .calling-report .cr-hero, .calling-report .cr-list-header { flex-wrap: wrap; }
-        .calling-report .cr-actions { grid-column: 1 / -1; }
-        .calling-report .cr-card { padding: 6px; gap: 6px; }
-        .calling-report .cr-card-icon { flex-basis: 26px; height: 26px; }
-        .calling-report .cr-card-label { font-size: 11px; }
-        .calling-report .cr-card-value { font-size: 22px; }
-    }
-
-    .calling-report .cr-inactive-users {
-    display: flex;
-    flex: 1 1 0;
-    min-width: 0;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 4px 8px;
-}
-
-.calling-report .cr-inactive-users[hidden] {
-    display: none;
-}
-
-.calling-report .cr-inactive-label {
-    color: #9a3412;
-    font-size: 11px;
-}
-
-.calling-report .cr-inactive-list {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 4px;
-    max-height: 50px;
-    margin: 0;
-    padding: 0;
-    overflow: auto;
-    list-style: none;
-}
-
-.calling-report .cr-inactive-name {
-    max-width: 100%;
-    padding: 2px 7px;
-    border: 1px solid #fed7aa;
-    border-radius: 999px;
-    background: #fff7ed;
-    color: #9a3412;
-    font-size: 11px;
-    font-weight: 700;
-    overflow-wrap: anywhere;
-}
-
-@media (max-width: 700px) {
-    .calling-report .cr-list-header {
+    .calling-report .cr-actions {
+        display: flex;
+        align-items: center;
         flex-wrap: wrap;
+        gap: 8px;
+        padding: 0 16px 16px;
+    }
+
+    .calling-report .cr-button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        border-radius: 7px;
+        padding: 7px 11px;
+        font-size: 12px;
+        font-weight: 650;
+        border: 1px solid #dce3ec;
+        background: #fff;
+        color: #334155;
+        text-decoration: none;
+        cursor: pointer;
+        white-space: nowrap;
+    }
+
+    .calling-report .cr-button:hover {
+        background: #f1f5f9;
+    }
+
+    .calling-report .cr-primary {
+        background: #4f46e5;
+        border-color: #4f46e5;
+        color: #fff;
+    }
+
+    .calling-report .cr-primary:hover {
+        background: #4338ca;
+    }
+
+    .calling-report .cr-export {
+        background: #15803d;
+        border-color: #15803d;
+        color: #fff;
+    }
+
+    .calling-report .cr-export:hover {
+        background: #166534;
+    }
+
+    .calling-report .cr-icon {
+        width: 15px;
+        height: 15px;
+    }
+
+    .calling-report .cr-scroll {
+        width: 100%;
+        overflow-x: auto;
+    }
+
+    .calling-report .cr-table {
+        width: 100%;
+        min-width: 1250px;
+        border-collapse: collapse;
+        text-align: left;
+        font-size: 13px;
+    }
+
+    .calling-report .cr-table th {
+        background: #f8fafc;
+        font-size: 11px;
+        font-weight: 750;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        color: #475569;
+        padding: 12px 10px;
+        white-space: nowrap;
+    }
+
+    .calling-report .cr-table td {
+        border-bottom: 1px solid #edf1f6;
+        padding: 12px 10px;
+        vertical-align: middle;
+    }
+
+    .calling-report .cr-table tbody tr:hover {
+        background: #f8fafc;
+    }
+
+    .calling-report .cr-person {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .calling-report .cr-avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: #e0e7ff;
+        color: #4338ca;
+        font-size: 14px;
+        font-weight: 750;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .calling-report .cr-user-avatar {
+        color: #0f766e;
+        background: #ccfbf1;
+    }
+
+    .calling-report .cr-name {
+        font-weight: 650;
+        color: #1e293b;
+        display: block;
+    }
+
+    .calling-report .cr-detail {
+        display: block;
+        color: #64748b;
+        font-size: 11px;
+        margin-top: 3px;
+    }
+
+    .calling-report .cr-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 8px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 650;
+        white-space: nowrap;
+    }
+
+    .calling-report .cr-mobile {
+        font-weight: 650;
+        color: #1d4ed8;
+        white-space: nowrap;
+        text-decoration: none;
+    }
+
+    .calling-report .cr-row-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .calling-report .cr-pagination {
+        padding: 14px;
+    }
+
+    .calling-report .cr-empty {
+        text-align: center;
+        padding: 40px !important;
+        color: #64748b;
     }
 
     .calling-report .cr-inactive-users {
-        flex-basis: 100%;
-        order: 3;
-        justify-content: flex-start;
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 7px;
+        padding: 9px 14px;
+        background: #fff7ed;
+        border-bottom: 1px solid #fed7aa;
+    }
+
+    .calling-report .cr-inactive-users[hidden] {
+        display: none;
+    }
+
+    .calling-report .cr-inactive-label {
+        color: #9a3412;
+        font-size: 12px;
     }
 
     .calling-report .cr-inactive-list {
-        justify-content: flex-start;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding: 0;
+        margin: 0;
+        list-style: none;
     }
-}
+
+    .calling-report .cr-inactive-name {
+        font-size: 11px;
+        padding: 4px 7px;
+        background: #ffedd5;
+        color: #9a3412;
+        border-radius: 5px;
+    }
+
+    .calling-report [hidden] {
+        display: none !important;
+    }
+
+    @media(max-width: 1000px) {
+
+        .calling-report .cr-cards,
+        .calling-report .cr-filters {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+    }
+
+    @media(max-width: 540px) {
+
+        .calling-report .cr-filters {
+            grid-template-columns: 1fr;
+        }
+
+        .calling-report .cr-card {
+            padding: 10px;
+        }
+
+        .calling-report .cr-card-number {
+            font-size: 21px;
+        }
+
+    }
+
 </style>
 
-<div class="calling-report" id="calling-report">
-    <header class="cr-hero">
-        <div class="cr-title">
-            <i data-lucide="phone-call" class="cr-icon cr-hero-icon" aria-hidden="true"></i>
-            <div>
-                <h1>Calling CRM</h1>
-                <p class="cr-subtitle">Manage leads, track calls, and review call history.</p>
-            </div>
+<div class="calling-report">
+
+    {{-- Page Header --}}
+
+    <header class="cr-header">
+
+        <div>
+
+            <h1 class="cr-title">
+                Call History
+            </h1>
+
+            <p class="cr-subtitle">
+                All CRM and dialed calls in actual calling order.
+            </p>
+
         </div>
 
-        @if($createUrl)
-            <a href="{{ $createUrl }}" class="cr-button">
-                <i data-lucide="phone-plus" class="cr-icon" aria-hidden="true"></i>
-                Add Calling Record
-            </a>
-        @endif
+        <a href="{{ route('calling-crm.index') }}"
+            class="cr-button">
+
+            <i data-lucide="refresh-cw"
+                class="cr-icon"></i>
+
+            Refresh
+
+        </a>
+
     </header>
 
-    @can('calling-crm.view')
-        <nav aria-label="Calling CRM history" class="flex flex-wrap items-center gap-2">
-            <a href="{{ route('calling-crm.index') }}"
-                class="cr-button cr-primary"
-                aria-current="page">
-                Lead Call History
-            </a>
 
-            <a href="{{ route('dialed-call-history.index') }}"
-                class="cr-button">
-                <i data-lucide="phone-outgoing" class="cr-icon" aria-hidden="true"></i>
-                Dialed Call History
-            </a>
-        </nav>
-    @endcan
+    {{-- Calling Overview Cards --}}
 
     @foreach($overviewSections as $section)
-        <section class="cr-panel">
-            <header class="cr-strip">
-                <div class="cr-title">
-                    <i data-lucide="{{ $section['icon'] }}" class="cr-icon cr-heading-icon" aria-hidden="true"></i>
-                    <h2>{{ $section['title'] }}</h2>
-                </div>
 
-                <span class="cr-chip">
-                    <i data-lucide="{{ $section['badgeIcon'] }}" class="cr-icon" aria-hidden="true"></i>
-                    {{ $section['badge'] }}
-                </span>
-            </header>
+        <section class="cr-panel">
+
+            <div class="cr-panel-header">
+
+                <h2 class="cr-panel-title">
+                    {{ $section['title'] }}
+                </h2>
+
+                @if($section['range'] === 'today')
+
+                    <span class="cr-subtitle">
+
+                        {{ $today->format('d M Y, l') }}
+
+                    </span>
+
+                @else
+
+                    <span class="cr-subtitle">
+
+                        All Time
+
+                    </span>
+
+                @endif
+
+            </div>
 
             <div class="cr-cards">
-                @foreach($overviewCards as [$key, $todayLabel, $overallLabel, $icon, $tone, $cardStatus])
+
+                @foreach($overviewCards as $card)
+
                     @php
-                        $cardLabel = $section['range'] === 'today' ? $todayLabel : $overallLabel;
-                        $count = number_format($section['counts'][$key]);
 
-                        $cardParams = array_merge($cardFilters, [
-                            'date_range' => $section['range'],
-                            'status_source' => 'history',
-                        ]);
+                        $params = array_merge(
+                            $cardFilters,
+                            [
+                                'date_range' => $section['range'],
+                            ]
+                        );
 
-                        if ($cardStatus !== null) {
-                            $cardParams['status'] = $cardStatus;
+                        if ($card['status'] !== null) {
+
+                            $params['status'] = $card['status'];
                         }
 
-                        $active = $filterByHistory
-                            && $search === ''
-                            && $dateRange === $section['range']
-                            && ($selectedStatus ?: null) === $cardStatus;
                     @endphp
 
-                    <a href="{{ route('calling-crm.index', $cardParams) }}#calling-leads"
-                        class="cr-card cr-{{ $tone }}"
-                        aria-label="{{ $cardLabel }}, {{ $count }} calls. Show matching leads."
-                        @if($active) aria-current="true" @endif>
-                        <span class="cr-card-icon">
-                            <i data-lucide="{{ $icon }}" class="cr-icon" aria-hidden="true"></i>
-                        </span>
+                    <a href="{{ route('calling-crm.index', $params) }}#calling-leads"
+                        class="cr-card">
 
                         <div>
-                            <span class="cr-card-label">{{ $cardLabel }}</span>
-                            <strong class="cr-card-value">{{ $count }}</strong>
+
+                            <span class="cr-card-label">
+
+                                {{ $section['range'] === 'today' ? 'Today' : 'Total' }}
+
+                                {{ $card['label'] }}
+
+                            </span>
+
+                            <strong class="cr-card-number">
+
+                                {{ number_format($section['counts'][$card['key']] ?? 0) }}
+
+                            </strong>
+
                         </div>
+
+                        <span class="cr-card-icon cr-{{ $card['color'] }}">
+
+                            <i data-lucide="{{ $card['icon'] }}"></i>
+
+                        </span>
+
                     </a>
+
                 @endforeach
+
             </div>
+
         </section>
+
     @endforeach
 
-    <section class="cr-panel cr-filters" aria-labelledby="calling-filters-heading">
-        <div class="cr-title">
-            <i data-lucide="filter" class="cr-icon cr-heading-icon" aria-hidden="true"></i>
-            <h2 id="calling-filters-heading">Search &amp; Filters</h2>
+
+    {{-- Filters --}}
+
+    <section class="cr-panel">
+
+        <div class="cr-panel-header">
+
+            <h2 class="cr-panel-title">
+                Filter Call History
+            </h2>
+
         </div>
 
-        <form method="GET" action="{{ $indexUrl }}" class="cr-form">
-            @if($filterByHistory)
-                <input type="hidden" name="status_source" value="history">
+        <form method="GET"
+            action="{{ route('calling-crm.index') }}">
+
+            @if(!empty($filters['lead_id']))
+
+                <input type="hidden"
+                    name="lead_id"
+                    value="{{ $filters['lead_id'] }}">
+
             @endif
 
-            <div class="cr-search">
-                <i data-lucide="search" class="cr-icon" aria-hidden="true"></i>
-                <input type="search" name="search" maxlength="255" value="{{ $search }}"
-                    aria-label="Search by name, mobile or lead ID"
-                    placeholder="Search by name, mobile or lead ID…">
-            </div>
+            <div class="cr-filters">
 
-            <label class="cr-field">
-                Category
-                <select name="category">
-                    <option value="">All Categories</option>
-                    @foreach($categories as $category)
-                        <option value="{{ $category->id }}"
-                            @selected((string) request('category') === (string) $category->id)>
-                            {{ $category->name }}
+                {{-- Search --}}
+
+                <div class="cr-field">
+
+                    <label>
+                        Search
+                    </label>
+
+                    <input type="text"
+                        name="search"
+                        value="{{ $search }}"
+                        class="cr-input"
+                        placeholder="Name, mobile, employee, lead ID">
+
+                </div>
+
+
+                {{-- Category --}}
+
+                <div class="cr-field">
+
+                    <label>
+                        Category
+                    </label>
+
+                    <select name="category"
+                        class="cr-input">
+
+                        <option value="">
+                            All Categories
                         </option>
-                    @endforeach
-                </select>
-            </label>
 
-            <label class="cr-field">
-                Assigned User
-                @if($isSuperAdmin)
-                    <select name="user_id">
-                        <option value="">All Users</option>
+                        @foreach($categories as $category)
 
-                        @foreach($users as $assignedUser)
-                            <option value="{{ $assignedUser->id }}"
-                                @selected((string) $selectedUserId === (string) $assignedUser->id)>
-                                {{ $assignedUser->name }}
+                            <option value="{{ $category->id }}"
+                                @selected(
+                                    (string) ($filters['category'] ?? '')
+                                    === (string) $category->id
+                                )>
+
+                                {{ $category->name }}
+
                             </option>
+
                         @endforeach
+
                     </select>
-                @else
-                    <input type="text" value="{{ auth()->user()->name }}" readonly>
+
+                </div>
+
+
+                {{-- Call Status --}}
+
+                <div class="cr-field">
+
+                    <label>
+                        Call Status
+                    </label>
+
+                    <select name="status"
+                        class="cr-input">
+
+                        <option value="">
+                            All Statuses
+                        </option>
+
+                        @foreach($statuses as $status)
+
+                            <option value="{{ $status }}"
+                                @selected($selectedStatus === $status)>
+
+                                {{ $statusLabel($status) }}
+
+                            </option>
+
+                        @endforeach
+
+                    </select>
+
+                </div>
+
+
+                {{-- Employee --}}
+
+                @if($isSuperAdmin)
+
+                    <div class="cr-field">
+
+                        <label>
+                            Employee
+                        </label>
+
+                        <select name="user_id"
+                            class="cr-input">
+
+                            <option value="">
+                                All Employees
+                            </option>
+
+                            @foreach($users as $employee)
+
+                                <option value="{{ $employee->id }}"
+                                    @selected(
+                                        (string) $selectedUserId
+                                        === (string) $employee->id
+                                    )>
+
+                                    {{ $employee->name }}
+
+                                </option>
+
+                            @endforeach
+
+                        </select>
+
+                    </div>
+
                 @endif
-            </label>
 
-            <label class="cr-field">
-                {{ $filterByHistory ? 'Call History Status' : 'Call Status' }}
-                <select name="status">
-                    <option value="">All Statuses</option>
 
-                    @if($selectedStatus && !$statuses->containsStrict($selectedStatus))
-                        <option value="{{ $selectedStatus }}" selected>{{ $statusLabel($selectedStatus) }}</option>
-                    @endif
+                {{-- Date Range --}}
 
-                    @foreach($statuses as $status)
-                        <option value="{{ $status }}" @selected($selectedStatus === $status)>
-                            {{ $statusLabel($status) }}
+                <div class="cr-field">
+
+                    <label>
+                        Date Range
+                    </label>
+
+                    <select name="date_range"
+                        id="cr-date-range"
+                        class="cr-input">
+
+                        @foreach($dateRanges as $value => $label)
+
+                            <option value="{{ $value }}"
+                                @selected($dateRange === $value)>
+
+                                {{ $label }}
+
+                            </option>
+
+                        @endforeach
+
+                    </select>
+
+                </div>
+
+
+                {{-- Custom Date From --}}
+
+                <div class="cr-field"
+                    data-custom-date
+                    @if($dateRange !== 'custom') hidden @endif>
+
+                    <label>
+                        From Date
+                    </label>
+
+                    <input type="date"
+                        name="date_from"
+                        value="{{ $filters['date_from'] ?? '' }}"
+                        class="cr-input">
+
+                </div>
+
+
+                {{-- Custom Date To --}}
+
+                <div class="cr-field"
+                    data-custom-date
+                    @if($dateRange !== 'custom') hidden @endif>
+
+                    <label>
+                        To Date
+                    </label>
+
+                    <input type="date"
+                        name="date_to"
+                        value="{{ $filters['date_to'] ?? '' }}"
+                        class="cr-input">
+
+                </div>
+
+
+                {{-- Call Source --}}
+
+                <div class="cr-field">
+
+                    <label>
+                        Call Source
+                    </label>
+
+                    <select name="call_source"
+                        class="cr-input">
+
+                        <option value="all"
+                            @selected($callSource === 'all')>
+
+                            All Calls (CRM + Dialed)
+
                         </option>
-                    @endforeach
-                </select>
-            </label>
 
-            <label class="cr-field">
-                Date Range
-                <select name="date_range">
-                    @foreach($dateRanges as $range => $label)
-                        <option value="{{ $range }}" @selected($dateRange === $range)>
-                            {{ $label }}
+                        <option value="crm"
+                            @selected($callSource === 'crm')>
+
+                            CRM Calls
+
                         </option>
-                    @endforeach
-                    
-                </select>
-            </label>
 
-            <div>
-                <label for="date_from">From Date</label>
-                <input
-                    type="date"
-                    id="date_from"
-                    name="date_from"
-                    value="{{ old('date_from', request('date_from')) }}"
-                >
+                        <option value="dialed"
+                            @selected($callSource === 'dialed')>
 
-                @error('date_from')
-                    <p>{{ $message }}</p>
-                @enderror
+                            Dialed Calls
+
+                        </option>
+
+                    </select>
+
+                </div>
+
+
+                {{-- Direction --}}
+
+                <div class="cr-field">
+
+                    <label>
+                        Direction
+                    </label>
+
+                    <select name="direction"
+                        class="cr-input">
+
+                        <option value="">
+                            All Directions
+                        </option>
+
+                        <option value="incoming"
+                            @selected(
+                                ($filters['direction'] ?? '') === 'incoming'
+                            )>
+
+                            Incoming
+
+                        </option>
+
+                        <option value="outgoing"
+                            @selected(
+                                ($filters['direction'] ?? '') === 'outgoing'
+                            )>
+
+                            Outgoing
+
+                        </option>
+
+                    </select>
+
+                </div>
+
+
+                {{-- Call Type --}}
+
+                <div class="cr-field">
+
+                    <label>
+                        Call Type
+                    </label>
+
+                    <select name="call_type"
+                        class="cr-input">
+
+                        <option value="">
+                            All Call Types
+                        </option>
+
+                        @foreach(['incoming', 'outgoing', 'missed', 'rejected'] as $type)
+
+                            <option value="{{ $type }}"
+                                @selected(
+                                    ($filters['call_type'] ?? '') === $type
+                                )>
+
+                                {{ ucfirst($type) }}
+
+                            </option>
+
+                        @endforeach
+
+                    </select>
+
+                </div>
+
+
+                {{-- Records Per Page --}}
+
+                <div class="cr-field">
+
+                    <label>
+                        Records Per Page
+                    </label>
+
+                    <input type="number"
+                        name="per_page"
+                        min="1"
+                        max="{{ $maxPerPage }}"
+                        value="{{ $perPage }}"
+                        class="cr-input">
+
+                </div>
+
             </div>
 
-            <div>
-                <label for="date_to">To Date</label>
-                <input
-                    type="date"
-                    id="date_to"
-                    name="date_to"
-                    value="{{ old('date_to', request('date_to')) }}"
-                >
 
-                @error('date_to')
-                    <p>{{ $message }}</p>
-                @enderror
-            </div>
-
-            <label class="cr-field">
-                Records Per Page
-                <input type="number" name="per_page" min="1" max="{{ $maxPerPage }}" step="1"
-                    inputmode="numeric" value="{{ $perPage }}"
-                    title="Enter a whole number between 1 and {{ $maxPerPage }}">
-            </label>
+            {{-- Filter Buttons --}}
 
             <div class="cr-actions">
-                <button type="submit" class="cr-button cr-primary">
-                    <i data-lucide="filter" class="cr-icon" aria-hidden="true"></i>
+
+                <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin-right:10px;">
+
+                    <input type="checkbox"
+                        name="without_lead"
+                        value="1"
+                        @checked($withoutLead)>
+
+                    Without Lead Only
+
+                </label>
+
+                <button type="submit"
+                    class="cr-button cr-primary">
+
+                    <i data-lucide="filter"
+                        class="cr-icon"></i>
+
                     Apply Filters
+
                 </button>
 
-                @can('calling-crm.view')
-                    <button type="submit" name="export_leads" value="1" class="cr-button">
-                        <i data-lucide="download" class="cr-icon" aria-hidden="true"></i>
-                        Export Leads (.xlsx)
-                    </button>
-                @endcan
+                <button type="submit"
+                    name="export_leads"
+                    value="1"
+                    class="cr-button cr-export">
 
-                <a href="{{ $indexUrl }}" class="cr-button cr-reset">
-                    <i data-lucide="rotate-ccw" class="cr-icon" aria-hidden="true"></i>
+                    <i data-lucide="download"
+                        class="cr-icon"></i>
+
+                    Export Leads
+
+                </button>
+
+                <a href="{{ route('calling-crm.index') }}"
+                    class="cr-button">
+
+                    <i data-lucide="rotate-ccw"
+                        class="cr-icon"></i>
+
                     Reset
+
                 </a>
+
             </div>
+
         </form>
 
-        @if($errors->any())
-            <div class="cr-error" role="alert">{{ $errors->first() }}</div>
-        @endif
     </section>
 
-    <section id="calling-leads" class="cr-panel cr-list" aria-labelledby="calling-leads-heading">
-        <header class="cr-list-header">
-            <div class="cr-title">
-                <i data-lucide="users" class="cr-icon cr-heading-icon" aria-hidden="true"></i>
-                <div>
-                    <h2 id="calling-leads-heading">Calling Lead List</h2>
-                    <p class="cr-subtitle">
-                        {{ $contacts->firstItem() ?? 0 }} – {{ $contacts->lastItem() ?? 0 }}
-                        of {{ number_format($contacts->total()) }} leads
-                    </p>
-                </div>
+
+    {{-- Unified Call History Table --}}
+
+    <section class="cr-panel"
+        id="calling-leads">
+
+        <div class="cr-panel-header">
+
+            <div>
+
+                <h2 class="cr-panel-title">
+
+                    All Call History
+
+                </h2>
+
+                <p class="cr-subtitle">
+
+                    Showing
+
+                    {{ $histories->firstItem() ?? 0 }}
+
+                    –
+
+                    {{ $histories->lastItem() ?? 0 }}
+
+                    of
+
+                    {{ number_format($histories->total()) }}
+
+                    calls
+
+                </p>
+
             </div>
 
-            @if($isSuperAdmin)
-    @php
-        $activityParams = ['activity_only' => 1];
+            <div class="cr-badge cr-blue">
 
-        if ($selectedUserId !== null) {
-            $activityParams['user_id'] = $selectedUserId;
-        }
-    @endphp
+                <i data-lucide="history"
+                    class="cr-icon"></i>
 
-    <div
-        id="calling-inactive-users"
-        class="cr-inactive-users"
-        data-url="{{ route('calling-crm.index', $activityParams) }}"
-        aria-label="Users without a recent logged call"
-        @if(empty($inactiveCallers)) hidden @endif
-    >
-        <strong class="cr-inactive-label">No call logged in last 10 min</strong>
+                Latest Calls First
 
-        <ul class="cr-inactive-list">
-            @foreach($inactiveCallers as $caller)
-                <li class="cr-inactive-name">
-                    {{ $caller['name'] }} · {{ $caller['duration'] }}
-                </li>
-            @endforeach
-        </ul>
-    </div>
-@endif
+            </div>
 
-            <span class="cr-chip">
-                <i data-lucide="layers" class="cr-icon" aria-hidden="true"></i>
-                @if($filterByHistory)
-                    {{ $dateRanges[$dateRange] }} · {{ $selectedStatus ? $statusLabel($selectedStatus) : 'All Calls' }}
-                @else
-                    CRM &amp; Dialer Calls
-                @endif
-            </span>
-        </header>
+        </div>
 
-        <div class="cr-scroll" role="region" tabindex="0" aria-label="Calling leads table">
-            <table class="cr-leads">
+
+        {{-- Inactive Employees --}}
+
+        @if($isSuperAdmin)
+
+            @php
+
+                $activityParams = [
+                    'activity_only' => 1,
+                ];
+
+                if ($selectedUserId !== null) {
+
+                    $activityParams['user_id'] = $selectedUserId;
+                }
+
+            @endphp
+
+            <div id="calling-inactive-users"
+                class="cr-inactive-users"
+                data-url="{{ route('calling-crm.index', $activityParams) }}"
+                @if(empty($inactiveCallers)) hidden @endif>
+
+                <strong class="cr-inactive-label">
+
+                    No call logged in last 10 min
+
+                </strong>
+
+                <ul class="cr-inactive-list">
+
+                    @foreach($inactiveCallers as $caller)
+
+                        <li class="cr-inactive-name">
+
+                            {{ $caller['name'] }}
+
+                            ·
+
+                            {{ $caller['duration'] }}
+
+                        </li>
+
+                    @endforeach
+
+                </ul>
+
+            </div>
+
+        @endif
+
+
+        {{-- Main Table --}}
+
+        <div class="cr-scroll">
+
+            <table class="cr-table">
+
                 <thead>
+
                     <tr>
-                        <th scope="col">#</th>
-                        <th scope="col">Lead Details</th>
-                        <th scope="col">Mobile</th>
-                        <th scope="col">Category</th>
-                        <th scope="col">Assigned User</th>
-                        <th scope="col">{{ $filterByHistory ? 'Current Lead Status' : 'Call Status' }}</th>
-                        <th scope="col">Updated At</th>
-                        <th scope="col">Calls</th>
-                        <th scope="col">Latest Call Duration</th>
-                        <th scope="col" class="cr-right">Action</th>
+
+                        <th>#</th>
+
+                        <th>Lead / Customer</th>
+
+                        <th>Mobile</th>
+
+                        <th>Category</th>
+
+                        <th>Employee</th>
+
+                        <th>Call Source</th>
+
+                        <th>Call Status</th>
+
+                        <th>Call Date & Time</th>
+
+                        <th>Calls</th>
+
+                        <th>Duration</th>
+
+                        <th>Action</th>
+
                     </tr>
+
                 </thead>
 
                 <tbody>
-                    @forelse($contacts as $contact)
+
+                    @forelse($histories as $call)
+
                         @php
-                            $leadName = $contact->name ?: 'Unnamed Lead';
-                            $assignedName = $contact->assignedUser?->name ?? 'Unknown User';
-                            $categoryName = $contact->leadCategory?->name ?: '—';
-                            $leadStatus = (string) $contact->call_status;
-                            $historyRowId = 'calling-history-' . $contact->id;
-                            $updatedAt = $reportDate($contact->updated_at);
-                            $callCount = (int) $contact->call_histories_count;
 
-                            $histories = $contact->callHistories->sort(
-                                static function ($first, $second) use ($reportDate) {
-                                    $firstDate = $reportDate($first->call_at ?? $first->created_at);
-                                    $secondDate = $reportDate($second->call_at ?? $second->created_at);
+                            $lead = $call->lead;
 
-                                    return (($secondDate?->getTimestamp() ?? 0) <=> ($firstDate?->getTimestamp() ?? 0))
-                                        ?: ((int) $second->id <=> (int) $first->id);
-                                }
-                            )->values();
+                            $employee = $call->user;
 
-                            $hasDialedCalls = $histories->contains($isDialedCall);
-                            $latestDuration = $formatDuration($histories->first()?->call_duration);
+                            $leadName = $lead?->name
+                                ?: (
+                                    $call->lead_id
+                                        ? 'Lead unavailable'
+                                        : 'Without Lead'
+                                );
+
+                            $employeeName = $employee?->name
+                                ?: 'Unknown User';
+
+                            $mobile = $call->mobile
+                                ?: $lead?->mobile;
+
+                            $categoryName = $lead?->leadCategory?->name
+                                ?: '—';
+
+                            $callStatus = (string) $call->call_status;
+
+                            $dialed = $isDialedCall($call);
+
+                            $callDate = (
+                                $call->call_at
+                                    ?? $call->created_at
+                            )?->copy()->setTimezone($reportTimezone);
+
+                            $callCount = $lead
+                                ? (int) $lead->call_histories_count
+                                : 1;
+
+                            $rowId = 'call-details-' . $call->id;
+
+                            $canSetReminder = $lead
+                                && !$lead->trashed()
+                                && auth()->user()->is_active
+                                && (
+                                    $isSuperAdmin
+                                    || (int) $lead->assigned_to
+                                        === (int) auth()->id()
+                                );
+
                         @endphp
 
-                        <tr class="cr-row">
-                            <td>{{ $contacts->firstItem() + $loop->index }}</td>
-
-                            <td>
-                                <div class="cr-person">
-                                    <span class="cr-avatar" aria-hidden="true">
-                                        {{ mb_strtoupper(mb_substr($leadName, 0, 1)) }}
-                                    </span>
-                                    <div>
-                                        <strong class="cr-name" title="{{ $leadName }}">{{ $leadName }}</strong>
-                                        <span class="cr-detail">Lead ID: {{ $contact->id }}</span>
-                                        @if($hasDialedCalls)
-                                            <span class="cr-badge cr-blue">Dialer</span>
-                                        @endif
-                                    </div>
-                                </div>
-                            </td>
-
-                            <td>
-                                @if($contact->mobile)
-                                    <a class="cr-mobile" href="tel:{{ preg_replace('/[^0-9+]/', '', $contact->mobile) }}">
-                                        {{ $contact->mobile }}
-                                    </a>
-                                @else
-                                    —
-                                @endif
-                            </td>
-
-                            <td>
-                                <span class="cr-badge cr-category" title="{{ $categoryName }}">
-                                    {{ $categoryName }}
-                                </span>
-                            </td>
-
-                            <td>
-                                <div class="cr-person">
-                                    <span class="cr-avatar cr-user-avatar" aria-hidden="true">
-                                        {{ mb_strtoupper(mb_substr($assignedName, 0, 1)) }}
-                                    </span>
-                                    <div>
-                                        <strong class="cr-name cr-user-name" title="{{ $assignedName }}">
-                                            {{ $assignedName }}
-                                        </strong>
-                                        <span class="cr-detail">User ID: {{ $contact->assigned_to ?? '—' }}</span>
-                                    </div>
-                                </div>
-                            </td>
-
-                            <td>
-                                <span class="cr-badge cr-status cr-{{ $statusColors[$leadStatus] ?? 'neutral' }}">
-                                    {{ $statusLabel($leadStatus) }}
-                                </span>
-                            </td>
-
-                            <td>
-                                @if($updatedAt)
-                                    <time datetime="{{ $updatedAt->toIso8601String() }}">
-                                        {{ $updatedAt->format('d M Y') }}
-                                        <span class="cr-detail">{{ $updatedAt->format('h:i A') }}</span>
-                                    </time>
-                                @else
-                                    —
-                                @endif
-                            </td>
-
-                            <td>
-                                <span class="cr-badge cr-count">
-                                    {{ number_format($callCount) }} {{ $callCount === 1 ? 'Call' : 'Calls' }}
-                                </span>
-                            </td>
-
-                            <td>
-                                <span class="cr-badge cr-green" title="Latest call duration (HH:MM:SS)">
-                                    <i data-lucide="clock-3" class="cr-icon" aria-hidden="true"></i>
-                                    {{ $latestDuration }}
-                                </span>
-                            </td>
-
-                            <td class="cr-right">
-
-                                @if(auth()->user()->is_active)
-                                    <button type="button" class="cr-button"
-                                        data-set-call-reminder
-                                        data-reminder-url="{{ route('calling-crm.reminders.store', ['lead' => $contact->id]) }}"
-                                        data-lead-name="{{ $leadName }}"
-                                        aria-haspopup="dialog">
-                                        <i data-lucide="bell-plus" class="cr-icon" aria-hidden="true"></i>
-                                        Set Reminder
-                                    </button>
-                                @endif
-                                <button type="button" class="cr-button cr-history-button"
-                                    data-history-toggle aria-controls="{{ $historyRowId }}" aria-expanded="false">
-                                    <i data-lucide="history" class="cr-icon" aria-hidden="true"></i>
-                                    <span data-history-label>View History</span>
-                                </button>
-                            </td>
-                        </tr>
-
-                        <tr id="{{ $historyRowId }}" class="cr-history-wrap" data-history-row hidden>
-                            <td colspan="10">
-                                <div class="cr-history-panel">
-                                    <header class="cr-history-title">
-                                        <h3><strong>Complete Call History</strong></h3>
-                                        <p class="cr-subtitle">
-                                            {{ $leadName }} · Lead ID: {{ $contact->id }} · {{ $contact->mobile ?: '—' }}
-                                        </p>
-                                    </header>
-
-                                    <table class="cr-history-table" aria-label="Call history for {{ $leadName }}">
-                                        <thead>
-                                            <tr>
-                                                <th scope="col">#</th>
-                                                <th scope="col">Called By</th>
-                                                <th scope="col">Call Status</th>
-                                                <th scope="col">Call Date &amp; Time</th>
-                                                <th scope="col">Duration</th>
-                                                <th scope="col">Remarks</th>
-                                                <th scope="col" class="cr-right">Recording</th>
-                                            </tr>
-                                        </thead>
-
-                                        <tbody>
-                                            @forelse($histories as $history)
-                                                @php
-                                                    $historyStatus = (string) $history->call_status;
-                                                    $isDialed = $isDialedCall($history);
-                                                    $dialerType = $isDialed
-                                                        ? ucfirst($history->call_type ?: $history->direction)
-                                                        : null;
-                                                    $callDate = $reportDate($history->call_at ?? $history->created_at);
-                                                    $recordingUrl = $history->recording
-                                                        ? asset('storage/' . ltrim($history->recording, '/'))
-                                                        : null;
-                                                @endphp
-
-                                                <tr>
-                                                    <td>{{ $loop->iteration }}</td>
-
-                                                    <td>
-                                                        <strong>{{ $history->user?->name ?? 'Unknown User' }}</strong>
-                                                        <span class="cr-detail">User ID: {{ $history->user_id ?? '—' }}</span>
-                                                    </td>
-
-                                                    <td>
-                                                        <span class="cr-badge cr-status cr-{{ $statusColors[$historyStatus] ?? 'neutral' }}">
-                                                            {{ $statusLabel($historyStatus) }}
-                                                        </span>
-                                                        @if($isDialed)
-                                                            <span class="cr-detail">Dialer · {{ $dialerType }}</span>
-                                                            <span class="cr-detail">{{ $history->mobile }}</span>
-                                                        @endif
-                                                    </td>
-
-                                                    <td>
-                                                        @if($callDate)
-                                                            <time datetime="{{ $callDate->toIso8601String() }}">
-                                                                {{ $callDate->format('d M Y') }}
-                                                                <span class="cr-detail">{{ $callDate->format('h:i A') }}</span>
-                                                            </time>
-                                                        @else
-                                                            —
-                                                        @endif
-                                                    </td>
-
-                                                    <td>
-                                                        <span class="cr-badge">{{ $formatDuration($history->call_duration) }}</span>
-                                                    </td>
-
-                                                    <td class="cr-remarks">{{ $history->remarks ?: '—' }}</td>
-
-                                                    <td class="cr-right">
-                                                        @if($recordingUrl)
-                                                            <audio controls preload="none" src="{{ $recordingUrl }}" aria-label="Call recording">
-                                                                Your browser does not support audio playback.
-                                                            </audio>
-                                                            <a href="{{ $recordingUrl }}" target="_blank"
-                                                                rel="noopener noreferrer" class="cr-recording-link">
-                                                                Open Recording
-                                                            </a>
-                                                        @else
-                                                            <span class="cr-detail">No Recording</span>
-                                                        @endif
-                                                    </td>
-                                                </tr>
-                                            @empty
-                                                <tr>
-                                                    <td colspan="7" class="cr-empty">No call history found.</td>
-                                                </tr>
-                                            @endforelse
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </td>
-                        </tr>
-                    @empty
                         <tr>
-                            <td colspan="10" class="cr-empty">
-                                <strong>No calling leads found</strong>
-                                <p class="cr-subtitle">No leads match the selected filters.</p>
-                                <a href="{{ $indexUrl }}" class="cr-button">Clear Filters</a>
+
+                            {{-- Serial Number --}}
+
+                            <td>
+
+                                {{ $histories->firstItem() + $loop->index }}
+
                             </td>
+
+
+                            {{-- Lead Name --}}
+
+                            <td>
+
+                                <div class="cr-person">
+
+                                    <span class="cr-avatar">
+
+                                        {{ mb_strtoupper(mb_substr($leadName, 0, 1)) }}
+
+                                    </span>
+
+                                    <div>
+
+                                        <strong class="cr-name">
+
+                                            {{ $leadName }}
+
+                                        </strong>
+
+                                        @if($call->lead_id)
+
+                                            <span class="cr-detail">
+
+                                                Lead ID: {{ $call->lead_id }}
+
+                                            </span>
+
+                                        @else
+
+                                            <span class="cr-badge cr-amber">
+
+                                                No Lead
+
+                                            </span>
+
+                                        @endif
+
+                                    </div>
+
+                                </div>
+
+                            </td>
+
+
+                            {{-- Mobile --}}
+
+                            <td>
+
+                                @if($mobile)
+
+                                    <a href="tel:{{ preg_replace('/[^0-9+]/', '', $mobile) }}"
+                                        class="cr-mobile">
+
+                                        {{ $mobile }}
+
+                                    </a>
+
+                                @else
+
+                                    —
+
+                                @endif
+
+                            </td>
+
+
+                            {{-- Category --}}
+
+                            <td>
+
+                                <span class="cr-badge cr-gray">
+
+                                    {{ $categoryName }}
+
+                                </span>
+
+                            </td>
+
+
+                            {{-- Actual Calling Employee --}}
+
+                            <td>
+
+                                <div class="cr-person">
+
+                                    <span class="cr-avatar cr-user-avatar">
+
+                                        {{ mb_strtoupper(mb_substr($employeeName, 0, 1)) }}
+
+                                    </span>
+
+                                    <div>
+
+                                        <strong class="cr-name">
+
+                                            {{ $employeeName }}
+
+                                        </strong>
+
+                                        <span class="cr-detail">
+
+                                            User ID: {{ $call->user_id ?? '—' }}
+
+                                        </span>
+
+                                    </div>
+
+                                </div>
+
+                            </td>
+
+
+                            {{-- Call Source --}}
+
+                            <td>
+
+                                @if($dialed)
+
+                                    <span class="cr-badge cr-blue">
+
+                                        <i data-lucide="phone"
+                                            class="cr-icon"></i>
+
+                                        Dialed
+
+                                    </span>
+
+                                @else
+
+                                    <span class="cr-badge cr-gray">
+
+                                        <i data-lucide="headset"
+                                            class="cr-icon"></i>
+
+                                        CRM
+
+                                    </span>
+
+                                @endif
+
+                                @if($call->direction)
+
+                                    <span class="cr-detail">
+
+                                        {{ ucfirst($call->direction) }}
+
+                                    </span>
+
+                                @endif
+
+                            </td>
+
+
+                            {{-- Actual Call Status --}}
+
+                            <td>
+
+                                <span class="cr-badge cr-{{ $statusColors[$callStatus] ?? 'gray' }}">
+
+                                    {{ $statusLabel($callStatus) }}
+
+                                </span>
+
+                            </td>
+
+
+                            {{-- Actual Call Date and Time --}}
+
+                            <td>
+
+                                @if($callDate)
+
+                                    <time datetime="{{ $callDate->toIso8601String() }}">
+
+                                        {{ $callDate->format('d M Y') }}
+
+                                        <span class="cr-detail">
+
+                                            {{ $callDate->format('h:i:s A') }}
+
+                                        </span>
+
+                                    </time>
+
+                                @else
+
+                                    —
+
+                                @endif
+
+                            </td>
+
+
+                            {{-- Total Lead Calls --}}
+
+                            <td>
+
+                                <span class="cr-badge cr-gray">
+
+                                    {{ number_format($callCount) }}
+
+                                    {{ $callCount === 1 ? 'Call' : 'Calls' }}
+
+                                </span>
+
+                            </td>
+
+
+                            {{-- Current Call Duration --}}
+
+                            <td>
+
+                                <span class="cr-badge cr-green">
+
+                                    <i data-lucide="clock-3"
+                                        class="cr-icon"></i>
+
+                                    {{ $formatDuration($call->call_duration) }}
+
+                                </span>
+
+                            </td>
+
+
+                            {{-- Action Buttons --}}
+
+                            <td>
+
+                                <div class="cr-row-actions">
+
+                                    @if($canSetReminder)
+
+                                        <button type="button"
+                                            class="cr-button"
+                                            data-set-call-reminder
+                                            data-reminder-url="{{ route('calling-crm.reminders.store', ['lead' => $lead->id]) }}"
+                                            data-lead-name="{{ $leadName }}"
+                                            aria-haspopup="dialog">
+
+                                            <i data-lucide="bell-plus"
+                                                class="cr-icon"></i>
+
+                                            Set Reminder
+
+                                        </button>
+
+                                    @endif
+
+
+                                    <button type="button"
+                                        class="cr-button"
+                                        data-call-details="{{ $rowId }}"
+                                        aria-controls="{{ $rowId }}"
+                                        aria-expanded="false">
+
+                                        <i data-lucide="history"
+                                            class="cr-icon"></i>
+
+                                        View History
+
+                                    </button>
+
+                                </div>
+
+                            </td>
+
                         </tr>
+
+
+                        {{-- Expanded Call Details --}}
+
+                        <tr id="{{ $rowId }}"
+                            hidden>
+
+                            <td colspan="11"
+                                style="background:#f8fafc; padding:16px;">
+
+                                <div style="display:grid; gap:12px;">
+
+                                    <strong>
+
+                                        Call Details
+
+                                    </strong>
+
+                                    <div style="display:flex; flex-wrap:wrap; gap:25px;">
+
+                                        <div>
+
+                                            <span class="cr-detail">
+
+                                                Call History ID
+
+                                            </span>
+
+                                            <strong>
+
+                                                {{ $call->id }}
+
+                                            </strong>
+
+                                        </div>
+
+                                        <div>
+
+                                            <span class="cr-detail">
+
+                                                Direction
+
+                                            </span>
+
+                                            <strong>
+
+                                                {{ $call->direction ? ucfirst($call->direction) : '—' }}
+
+                                            </strong>
+
+                                        </div>
+
+                                        <div>
+
+                                            <span class="cr-detail">
+
+                                                Call Type
+
+                                            </span>
+
+                                            <strong>
+
+                                                {{ $call->call_type ? ucfirst($call->call_type) : '—' }}
+
+                                            </strong>
+
+                                        </div>
+
+                                        <div>
+
+                                            <span class="cr-detail">
+
+                                                Duration
+
+                                            </span>
+
+                                            <strong>
+
+                                                {{ $formatDuration($call->call_duration) }}
+
+                                            </strong>
+
+                                        </div>
+
+                                        <div>
+
+                                            <span class="cr-detail">
+
+                                                Call Status
+
+                                            </span>
+
+                                            <strong>
+
+                                                {{ $statusLabel($callStatus) }}
+
+                                            </strong>
+
+                                        </div>
+
+                                    </div>
+
+                                    <div>
+
+                                        <span class="cr-detail">
+
+                                            Remarks
+
+                                        </span>
+
+                                        <p style="margin:5px 0; white-space:pre-wrap;">{{ $call->remarks ?: 'No remarks' }}</p>
+
+                                    </div>
+
+                                    @if($call->lead_id)
+
+                                        <div>
+
+                                            <a href="{{ route('calling-crm.index', ['lead_id' => $call->lead_id]) }}#calling-leads"
+                                                class="cr-button cr-primary">
+
+                                                View Complete Lead History
+
+                                            </a>
+
+                                        </div>
+
+                                    @elseif($mobile)
+
+                                        <div>
+
+                                            <a href="{{ route('calling-crm.index', ['search' => $mobile, 'without_lead' => 1]) }}#calling-leads"
+                                                class="cr-button cr-primary">
+
+                                                View Number History
+
+                                            </a>
+
+                                        </div>
+
+                                    @endif
+
+                                </div>
+
+                            </td>
+
+                        </tr>
+
+                    @empty
+
+                        <tr>
+
+                            <td colspan="11"
+                                class="cr-empty">
+
+                                No call history found.
+
+                            </td>
+
+                        </tr>
+
                     @endforelse
+
                 </tbody>
+
             </table>
+
         </div>
 
-        
 
-            @if($contacts->hasPages())
+        {{-- Pagination --}}
+
+        @if($histories->hasPages())
+
             <div class="cr-pagination">
-                {{ $contacts->fragment('calling-leads')->onEachSide(1)->links() }}
+
+                {{ $histories->fragment('calling-leads')->onEachSide(1)->links() }}
+
             </div>
+
         @endif
+
     </section>
 
-    @if(auth()->user()->is_active)
-        @include('calling-crm.reminder-dialog')
-    @endif
+
+    {{-- Existing Reminder Popup --}}
+
+    @include('calling-crm.reminder-dialog')
 
 </div>
 
+
 <script>
-(function () {
-    function initializeCallingReport() {
-        const report = document.getElementById('calling-report');
 
-        if (!report || report.dataset.initialized === '1') {
-            return;
-        }
+document.addEventListener('DOMContentLoaded', function () {
 
-        report.dataset.initialized = '1';
+    /*
+    |--------------------------------------------------------------------------
+    | Custom Date Fields
+    |--------------------------------------------------------------------------
+    */
 
-        function toggleHistory(button, open) {
-            const row = document.getElementById(button.getAttribute('aria-controls'));
+    const dateRange = document.getElementById('cr-date-range');
 
-            if (!row) {
-                return;
-            }
+    function toggleCustomDates() {
 
-            row.hidden = !open;
-            button.setAttribute('aria-expanded', String(open));
-            button.querySelector('[data-history-label]').textContent = open
-                ? 'Hide History'
-                : 'View History';
+        const isCustom = dateRange?.value === 'custom';
 
-            if (!open) {
-                row.querySelectorAll('audio').forEach(audio => audio.pause());
-            }
-        }
+        document.querySelectorAll('[data-custom-date]')
+            .forEach(function (field) {
 
-        report.addEventListener('click', function (event) {
-            const button = event.target.closest('[data-history-toggle]');
+                field.hidden = !isCustom;
 
-            if (!button || !report.contains(button)) {
-                return;
-            }
+                const input = field.querySelector('input');
 
-            const wasOpen = button.getAttribute('aria-expanded') === 'true';
+                if (input) {
 
-            report.querySelectorAll('[data-history-toggle][aria-expanded="true"]')
-                .forEach(openButton => toggleHistory(openButton, false));
+                    input.required = isCustom;
 
-            if (!wasOpen) {
-                toggleHistory(button, true);
-            }
+                    input.disabled = !isCustom;
+                }
+
+            });
+
+    }
+
+    dateRange?.addEventListener(
+        'change',
+        toggleCustomDates
+    );
+
+    toggleCustomDates();
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | View History Toggle
+    |--------------------------------------------------------------------------
+    */
+
+    document.querySelectorAll('[data-call-details]')
+        .forEach(function (button) {
+
+            button.addEventListener('click', function () {
+
+                const rowId = button.dataset.callDetails;
+
+                const row = document.getElementById(rowId);
+
+                if (!row) {
+
+                    return;
+                }
+
+                row.hidden = !row.hidden;
+
+                button.setAttribute(
+                    'aria-expanded',
+                    String(!row.hidden)
+                );
+
+            });
+
         });
 
-        if (window.lucide && typeof window.lucide.createIcons === 'function') {
-            window.lucide.createIcons();
-        }
-    }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initializeCallingReport);
-    } else {
-        initializeCallingReport();
-    }
-})();
-</script>
+    /*
+    |--------------------------------------------------------------------------
+    | Inactive Employee Auto Refresh
+    |--------------------------------------------------------------------------
+    */
 
-<script>
-(function () {
-    const panel = document.getElementById('calling-inactive-users');
+    const inactivePanel = document.getElementById(
+        'calling-inactive-users'
+    );
 
-    if (!panel) {
-        return;
-    }
+    if (inactivePanel) {
 
-    const list = panel.querySelector('.cr-inactive-list');
-    let loading = false;
+        const inactiveList = inactivePanel.querySelector(
+            '.cr-inactive-list'
+        );
 
-    async function refreshInactiveCallers() {
-        if (document.hidden || loading) {
-            return;
-        }
+        let loading = false;
 
-        loading = true;
+        async function refreshInactiveUsers() {
 
-        try {
-            const response = await fetch(panel.dataset.url, {
-                headers: { Accept: 'application/json' },
-                cache: 'no-store',
-            });
+            if (loading) {
 
-            if (!response.ok) {
                 return;
             }
 
-            const { users } = await response.json();
+            loading = true;
 
-            if (!Array.isArray(users)) {
-                return;
+            try {
+
+                const response = await fetch(
+                    inactivePanel.dataset.url,
+                    {
+                        headers: {
+                            'Accept': 'application/json',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        credentials: 'same-origin',
+                        cache: 'no-store'
+                    }
+                );
+
+                if (!response.ok) {
+
+                    return;
+                }
+
+                const data = await response.json();
+
+                if (!Array.isArray(data.users)) {
+
+                    return;
+                }
+
+                inactiveList.replaceChildren();
+
+                data.users.forEach(function (user) {
+
+                    const item = document.createElement('li');
+
+                    item.className = 'cr-inactive-name';
+
+                    item.textContent =
+                        user.name + ' · ' + user.duration;
+
+                    inactiveList.appendChild(item);
+
+                });
+
+                inactivePanel.hidden = data.users.length === 0;
+
+            } catch (error) {
+
+                console.error(
+                    'Inactive users refresh failed',
+                    error
+                );
+
+            } finally {
+
+                loading = false;
             }
 
-            const items = users.map(function (caller) {
-                const item = document.createElement('li');
-                item.className = 'cr-inactive-name';
-                item.textContent = `${caller.name} · ${caller.duration}`;
-                return item;
-            });
-
-            list.replaceChildren(...items);
-            panel.hidden = items.length === 0;
-        } catch (error) {
-            // Keep the last successfully loaded list until the next refresh.
-        } finally {
-            loading = false;
         }
+
+        setInterval(
+            refreshInactiveUsers,
+            30000
+        );
+
     }
 
-    window.setInterval(refreshInactiveCallers, 60_000);
-    document.addEventListener('visibilitychange', refreshInactiveCallers);
-})();
+
+    /*
+    |--------------------------------------------------------------------------
+    | Lucide Icons
+    |--------------------------------------------------------------------------
+    */
+
+    if (window.lucide) {
+
+        window.lucide.createIcons();
+
+    }
+
+});
+
 </script>
+
 @endsection

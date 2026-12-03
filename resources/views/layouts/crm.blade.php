@@ -374,7 +374,61 @@
                     
                     ['Call History', 'calling-crm.index', 'calling-crm.index', 'calling-crm.view', 'history'],
 
-                    ['Dialed Call History', 'dialed-call-history.index', 'dialed-call-history.*', 'calling-crm.view', 'phone-outgoing'],
+                    // ['Dialed Call History', 'dialed-call-history.index', 'dialed-call-history.*', 'calling-crm.view', 'phone-outgoing'],
+
+
+'Calling CRM' => [
+
+    [
+        'Categories',
+        'categories.index',
+        'categories.*',
+        'categories.view|categories.create',
+        'folder-tree'
+    ],
+
+    [
+        'Call History',
+        'calling-crm.index',
+        'calling-crm.index',
+        'calling-crm.view',
+        'history'
+    ],
+
+    [
+        'No Answer — 1 Call',
+        'calling-crm.no-answer',
+        'calling-crm.no-answer*',
+        'leads.assign',
+        'phone-missed'
+    ],
+
+    [
+        'Recycle Bin',
+        'recycle-bin.index',
+        'recycle-bin.*',
+        'recycle-bin.view',
+        'trash-2'
+    ],
+
+    [
+        'Demo Cities',
+        'demo-cities.index',
+        'demo-cities.*',
+        'leads.view',
+        'map-pinned'
+    ],
+
+    [
+        'Simple Leads',
+        'simple-leads.index',
+        'simple-leads.*',
+        'leads.view',
+        'users'
+    ],
+
+],
+
 
                     ['No Answer — 1 Call', 'calling-crm.no-answer', 'calling-crm.no-answer*', 'leads.assign', 'phone-missed'],
                     ['Recycle Bin', 'recycle-bin.index', 'recycle-bin.*', 'recycle-bin.view', 'trash-2'],
