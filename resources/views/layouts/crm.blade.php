@@ -375,68 +375,13 @@
                     ['Call History', 'calling-crm.index', 'calling-crm.index', 'calling-crm.view', 'history'],
 
                     // ['Dialed Call History', 'dialed-call-history.index', 'dialed-call-history.*', 'calling-crm.view', 'phone-outgoing'],
-
-
-'Calling CRM' => [
-
-    [
-        'Categories',
-        'categories.index',
-        'categories.*',
-        'categories.view|categories.create',
-        'folder-tree'
-    ],
-
-    [
-        'Call History',
-        'calling-crm.index',
-        'calling-crm.index',
-        'calling-crm.view',
-        'history'
-    ],
-
-    [
-        'No Answer — 1 Call',
-        'calling-crm.no-answer',
-        'calling-crm.no-answer*',
-        'leads.assign',
-        'phone-missed'
-    ],
-
-    [
-        'Recycle Bin',
-        'recycle-bin.index',
-        'recycle-bin.*',
-        'recycle-bin.view',
-        'trash-2'
-    ],
-
-    [
-        'Demo Cities',
-        'demo-cities.index',
-        'demo-cities.*',
-        'leads.view',
-        'map-pinned'
-    ],
-
-    [
-        'Simple Leads',
-        'simple-leads.index',
-        'simple-leads.*',
-        'leads.view',
-        'users'
-    ],
-
-],
-
-
                     ['No Answer — 1 Call', 'calling-crm.no-answer', 'calling-crm.no-answer*', 'leads.assign', 'phone-missed'],
                     ['Recycle Bin', 'recycle-bin.index', 'recycle-bin.*', 'recycle-bin.view', 'trash-2'],
                     ['Demo Cities', 'demo-cities.index', 'demo-cities.*', 'demo-cities.view', 'map-pinned'],
                     ['Simple Leads', 'simple-leads.index', 'simple-leads.*', 'leads.view', 'users'],
                 ],
                 'Workspace' => [
-                    ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', null, 'calendar-clock'],
+                    ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'renewal-leads.view', 'calendar-clock'],
                     ['Manage Leads', 'manage.leads.index', 'manage.leads.*', 'manage.leads.view', 'contact-round'],
                     ['Leads', 'leads.index', 'leads.*', 'leads.view', 'users'],
                     ['Data', 'data.index', 'data.*', 'data.view', 'database'],
@@ -494,8 +439,12 @@
                 foreach ($items as $item) {
                     [$label, $routeName, $activePattern, $permissions, $icon] = $item;
                     $canView = $isSuperAdmin;
-                    foreach (explode('|', $permissions) as $permission) {
-                        if ($user->can(trim($permission))) {
+                    $permissionList = is_string($permissions)
+                        ? explode('|', $permissions)
+                        : (array) $permissions;
+
+                    foreach ($permissionList as $permission) {
+                        if (is_string($permission) && trim($permission) !== '' && $user->can(trim($permission))) {
                             $canView = true;
                             break;
                         }
