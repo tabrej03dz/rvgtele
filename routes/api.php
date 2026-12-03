@@ -20,6 +20,15 @@ Route::post('/login', [AuthController::class, 'login']);
 
 Route::post('active-inactive-customer-category', [\App\Http\Controllers\Api\ActiveInactiveCustomerCategoryController::class, 'activeInactiveCustomerCategory']);
 
+
+Route::post(
+    'integrations/postimage/renewal-leads/sync',
+    \App\Http\Controllers\Api\PostImageRenewalSyncController::class
+)
+    ->middleware('throttle:600,1')
+    ->name('api.integrations.postimage.renewal-leads.sync');
+
+
 Route::middleware('auth:sanctum')->group(function () {
 
     Route::post(
