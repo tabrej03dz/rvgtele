@@ -7,6 +7,7 @@ use App\Models\Lead;
 use App\Models\User;
 use Illuminate\Support\Str;
 use Kreait\Firebase\Factory;
+use Kreait\Firebase\Exception\Messaging\NotFound;
 use Kreait\Firebase\Messaging\CloudMessage;
 use Kreait\Firebase\Messaging\Notification;
 use RuntimeException;
@@ -15,63 +16,133 @@ class MobileCallService
 {
     protected $messaging;
 
+    // public function __construct()
+    // {
+    //     /*
+    //     |--------------------------------------------------------------------------
+    //     | Firebase Credentials
+    //     |--------------------------------------------------------------------------
+    //     */
+
+    //     $credentials = config(
+    //         'services.firebase.credentials'
+    //     );
+
+    //     if (!$credentials) {
+    //         throw new RuntimeException(
+    //             'Firebase credentials path is not configured.'
+    //         );
+    //     }
+
+    //     /*
+    //     |--------------------------------------------------------------------------
+    //     | Relative Path Support
+    //     |--------------------------------------------------------------------------
+    //     */
+
+    //     if (!str_starts_with($credentials, '/') &&
+    //         !preg_match('/^[A-Za-z]:\\\\/', $credentials)) {
+
+    //         $credentials = base_path($credentials);
+    //     }
+
+    //     if (!file_exists($credentials)) {
+    //         throw new RuntimeException(
+    //             'Firebase service account file not found: ' . $credentials
+    //         );
+    //     }
+
+    //     /*
+    //     |--------------------------------------------------------------------------
+    //     | Create Firebase Messaging
+    //     |--------------------------------------------------------------------------
+    //     */
+
+    //     $factory = (new Factory)
+    //         ->withServiceAccount($credentials);
+
+    //     $projectId = config(
+    //         'services.firebase.project_id'
+    //     );
+
+    //     if ($projectId) {
+    //         $factory = $factory->withProjectId(
+    //             $projectId
+    //         );
+    //     }
+
+    //     $this->messaging =
+    //         $factory->createMessaging();
+    // }
+
     public function __construct()
     {
-        /*
-        |--------------------------------------------------------------------------
-        | Firebase Credentials
-        |--------------------------------------------------------------------------
-        */
-
+        // Use Firebase credentials from Laravel configuration
         $credentials = config(
             'services.firebase.credentials'
         );
 
         if (!$credentials) {
+
             throw new RuntimeException(
                 'Firebase credentials path is not configured.'
             );
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Relative Path Support
-        |--------------------------------------------------------------------------
-        */
-
-        if (!str_starts_with($credentials, '/') &&
-            !preg_match('/^[A-Za-z]:\\\\/', $credentials)) {
+        // Support relative and absolute paths
+        if (
+            !str_starts_with($credentials, '/')
+            && !preg_match('/^[A-Za-z]:[\\\\\/]/', $credentials)
+        ) {
 
             $credentials = base_path($credentials);
         }
 
-        if (!file_exists($credentials)) {
+        if (!is_file($credentials) || !is_readable($credentials)) {
+
             throw new RuntimeException(
-                'Firebase service account file not found: ' . $credentials
+                'Firebase service account file not found.'
             );
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Create Firebase Messaging
-        |--------------------------------------------------------------------------
-        */
+        // Read Firebase project details
+        $firebaseConfig = json_decode(
+            file_get_contents($credentials),
+            true
+        );
 
-        $factory = (new Factory)
-            ->withServiceAccount($credentials);
+        if (
+            !is_array($firebaseConfig)
+            || empty($firebaseConfig['project_id'])
+        ) {
 
-        $projectId = config(
+            throw new RuntimeException(
+                'Invalid Firebase service account JSON.'
+            );
+        }
+
+        // Use the project ID from the selected Firebase file
+        $projectId = $firebaseConfig['project_id'];
+
+        $configuredProjectId = config(
             'services.firebase.project_id'
         );
 
-        if ($projectId) {
-            $factory = $factory->withProjectId(
-                $projectId
+        if (
+            $configuredProjectId
+            && $configuredProjectId !== $projectId
+        ) {
+
+            throw new RuntimeException(
+                'Firebase project ID does not match service account.'
             );
         }
 
-        $this->messaging =
-            $factory->createMessaging();
+        $factory = (new Factory)
+            ->withServiceAccount($credentials)
+            ->withProjectId($projectId);
+
+        $this->messaging = $factory->createMessaging();
     }
 
     public function send(
@@ -181,9 +252,32 @@ class MobileCallService
         |--------------------------------------------------------------------------
         */
 
-        $this->messaging->send(
-            $message
-        );
+        // $this->messaging->send(
+        //     $message
+        // );
+
+        try {
+
+            $this->messaging->send($message);
+
+        } catch (NotFound $exception) {
+
+            \Illuminate\Support\Facades\Log::warning(
+                'Mobile call Firebase device not registered.',
+                [
+                    'user_id' => $user->id,
+                    'device_id' => $device->id,
+                    'firebase_project' => config(
+                        'services.firebase.project_id'
+                    ),
+                ]
+            );
+
+            throw new RuntimeException(
+                'Mobile device registration is invalid. '
+                . 'Please register your device again using the mobile app.'
+            );
+        }
 
         /*
         |--------------------------------------------------------------------------
