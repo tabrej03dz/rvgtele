@@ -3,8 +3,11 @@
 namespace App\Http\Controllers;
 
 use App\Models\RenewalLead;
+use App\Models\RenewalCallHistory;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 class RenewalLeadController extends Controller
@@ -14,22 +17,32 @@ class RenewalLeadController extends Controller
         $filters = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
             'package' => ['nullable', 'in:expiring_soon'],
+            'assignment' => ['nullable', 'in:assigned,unassigned'],
+            'employee_id' => ['nullable', 'integer'],
         ]);
 
         $search = trim($filters['q'] ?? '');
         $packageFilter = $filters['package'] ?? '';
         $today = today();
 
+        $canAssign = $this->canAssign($request);
+
         $query = $this->companyLeads($request)
             ->whereNull('source_archived_at')
+            ->with('assignedUser:id,name')
             ->withCount([
-                'packages' => fn (Builder $packages) => $packages->whereNull('source_removed_at'),
+                'packages' => fn (Builder $packages) =>
+                    $packages->whereNull('source_removed_at'),
+
+                'callHistories',
             ]);
 
         if ($search !== '') {
-            $match = '%'.$search.'%';
 
-            $query->where(function (Builder $leads) use ($match): void {
+            $match = '%' . $search . '%';
+
+            $query->where(function (Builder $leads) use ($match) {
+
                 $leads->whereLike('name', $match)
                     ->orWhereLike('business_name', $match)
                     ->orWhereLike('phone', $match)
@@ -39,23 +52,65 @@ class RenewalLeadController extends Controller
         }
 
         if ($packageFilter === 'expiring_soon') {
-            $query->whereHas('packages', function (Builder $packages) use ($today): void {
-                $packages->whereNull('source_removed_at')
-                    ->where('package_status', '1')
-                    ->where('start_date', '<=', $today->toDateString())
-                    ->whereBetween('expiry_date', [
-                        $today->toDateString(),
-                        $today->copy()->addDays(30)->toDateString(),
-                    ]);
-            });
+
+            $query->whereHas(
+                'packages',
+                function (Builder $packages) use ($today) {
+
+                    $packages
+                        ->whereNull('source_removed_at')
+                        ->where('package_status', '1')
+                        ->where('start_date', '<=', $today->toDateString())
+                        ->whereBetween('expiry_date', [
+                            $today->toDateString(),
+                            $today->copy()->addDays(30)->toDateString(),
+                        ]);
+                }
+            );
         }
 
-        $leads = $query->orderBy('name')
+        if (($filters['assignment'] ?? '') === 'assigned') {
+
+            $query->whereNotNull('assigned_to');
+        }
+
+        if (($filters['assignment'] ?? '') === 'unassigned') {
+
+            $query->whereNull('assigned_to');
+        }
+
+        if ($canAssign && !empty($filters['employee_id'])) {
+
+            $query->where(
+                'assigned_to',
+                $filters['employee_id']
+            );
+        }
+
+        $employees = $canAssign
+
+            ? User::query()
+                ->where('company_id', $this->companyId($request))
+                ->where('is_active', true)
+                ->role(['employee', 'team_leader'])
+                ->orderBy('name')
+                ->get(['id', 'name'])
+
+            : collect();
+
+        $leads = $query
+            ->orderBy('name')
             ->orderBy('id')
             ->paginate(25)
             ->withQueryString();
 
-        return view('renewal-leads.index', compact('leads', 'search', 'packageFilter'));
+        return view('renewal-leads.index', compact(
+            'leads',
+            'search',
+            'packageFilter',
+            'employees',
+            'canAssign'
+        ));
     }
 
     public function show(Request $request, int $renewalLead): View
@@ -71,19 +126,229 @@ class RenewalLeadController extends Controller
 
         $today = today()->toDateString();
 
-        return view('renewal-leads.show', compact('lead', 'packages', 'today'));
+        return view(
+            'renewal-leads.show',
+            compact('lead', 'packages', 'today')
+        );
     }
 
-    private function companyLeads(Request $request): Builder
+    public function assign(Request $request, int $renewalLead)
+    {
+        abort_unless($this->canAssign($request), 403);
+
+        $validated = $request->validate([
+            'assigned_to' => ['required', 'integer'],
+        ]);
+
+        $lead = $this->companyLeads($request)
+            ->whereNull('source_archived_at')
+            ->findOrFail($renewalLead);
+
+        $employee = User::query()
+            ->where('company_id', $this->companyId($request))
+            ->where('is_active', true)
+            ->role(['employee', 'team_leader'])
+            ->findOrFail($validated['assigned_to']);
+
+        if ((int) $lead->assigned_to === (int) $employee->id) {
+
+            return back()->with(
+                'error',
+                'Already assigned to this employee.'
+            );
+        }
+
+        $lead->update([
+            'assigned_to' => $employee->id,
+            'assigned_by' => $request->user()->id,
+            'assigned_at' => now(),
+        ]);
+
+        return back()->with(
+            'success',
+            'Renewal lead assigned successfully.'
+        );
+    }
+
+    public function bulkAssign(Request $request)
+    {
+        abort_unless($this->canAssign($request), 403);
+
+        $validated = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1', 'max:500'],
+            'lead_ids.*' => ['required', 'integer', 'distinct'],
+            'assigned_to' => ['required', 'integer'],
+        ]);
+
+        $employee = User::query()
+            ->where('company_id', $this->companyId($request))
+            ->where('is_active', true)
+            ->role(['employee', 'team_leader'])
+            ->findOrFail($validated['assigned_to']);
+
+        $count = $this->companyLeads($request)
+            ->whereNull('source_archived_at')
+            ->whereIn('id', $validated['lead_ids'])
+            ->where(function ($query) use ($employee) {
+
+                $query->whereNull('assigned_to')
+                    ->orWhere('assigned_to', '!=', $employee->id);
+
+            })
+            ->update([
+                'assigned_to' => $employee->id,
+                'assigned_by' => $request->user()->id,
+                'assigned_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+        return back()->with(
+            'success',
+            $count . ' renewal leads assigned successfully.'
+        );
+    }
+
+    public function history(Request $request, int $renewalLead)
+    {
+        $lead = $this->companyLeads($request)
+            ->whereNull('source_archived_at')
+            ->findOrFail($renewalLead);
+
+        $histories = $lead->callHistories()
+            ->where('company_id', $lead->company_id)
+            ->with('user:id,name')
+            ->orderByDesc('call_at')
+            ->orderByDesc('id')
+            ->paginate(50);
+
+        $histories->through(function (
+            RenewalCallHistory $call
+        ) use ($lead) {
+
+            return [
+                'id' => $call->id,
+
+                'employee' => $call->user?->name ?? 'Unknown',
+
+                'mobile' => $call->mobile,
+
+                'call_status' => $call->call_status,
+
+                'direction' => $call->direction,
+
+                'call_type' => $call->call_type,
+
+                'duration' => $call->call_duration,
+
+                'remarks' => $call->remarks,
+
+                'date' => ($call->call_at ?? $call->created_at)
+                    ?->copy()
+                    ->setTimezone('Asia/Kolkata')
+                    ->format('d M Y, h:i A'),
+
+                'recording_url' => $call->recording
+
+                    ? route('renewal-leads.recording', [
+                        'renewalLead' => $lead->id,
+                        'history' => $call->id,
+                    ])
+
+                    : null,
+            ];
+        });
+
+        return response()->json($histories)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function recording(
+        Request $request,
+        int $renewalLead,
+        int $history
+    ) {
+        $lead = $this->companyLeads($request)
+            ->findOrFail($renewalLead);
+
+        $call = $lead->callHistories()
+            ->where('company_id', $lead->company_id)
+            ->findOrFail($history);
+
+        $path = (string) $call->recording;
+
+        abort_unless(
+            str_starts_with($path, 'renewal_call_recordings/')
+            && !str_contains($path, '..')
+            && !str_contains($path, '\\'),
+            404
+        );
+
+        $disk = Storage::disk('local');
+
+        abort_unless($disk->exists($path), 404);
+
+        $mime = match (
+            strtolower(pathinfo($path, PATHINFO_EXTENSION))
+        ) {
+            'mp3' => 'audio/mpeg',
+            'm4a' => 'audio/mp4',
+            'mp4' => 'audio/mp4',
+            'wav' => 'audio/wav',
+            'ogg' => 'audio/ogg',
+            'webm' => 'audio/webm',
+            '3gp' => 'audio/3gpp',
+            'amr' => 'audio/amr',
+            default => 'application/octet-stream',
+        };
+
+        return response()->file($disk->path($path), [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    private function companyId(Request $request): int
     {
         $user = $request->user();
 
         $companyId = $user->hasRole('super_admin')
+
             ? (int) config('postimage_renewals.company_id')
+
             : (int) $user->company_id;
 
-        abort_if($companyId < 1, 403, 'Renewal leads company is not configured.');
+        abort_if(
+            $companyId < 1,
+            403,
+            'Renewal leads company is not configured.'
+        );
 
-        return RenewalLead::query()->where('company_id', $companyId);
+        return $companyId;
+    }
+
+    private function canAssign(Request $request): bool
+    {
+        return $request->user()->hasAnyRole([
+            'super_admin',
+            'owner',
+            'admin',
+        ]);
+    }
+
+    private function companyLeads(Request $request): Builder
+    {
+        $query = RenewalLead::query()
+            ->where('company_id', $this->companyId($request));
+
+        if (!$this->canAssign($request)) {
+
+            $query->where(
+                'assigned_to',
+                $request->user()->id
+            );
+        }
+
+        return $query;
     }
 }

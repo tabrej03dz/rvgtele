@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\FollowUpApiController;
 use App\Http\Controllers\Api\CallDispositionApiController;
 use App\Http\Controllers\Api\CallingCrmController;
+use App\Http\Controllers\Api\RenewalCallingController;
 use App\Http\Controllers\Api\CallingSettingController;
 use App\Http\Controllers\Api\DemoCityController;
 use App\Http\Controllers\Api\DeviceCallLogController;
@@ -30,6 +31,39 @@ Route::post(
 
 
 Route::middleware('auth:sanctum')->group(function () {
+
+
+
+    Route::prefix('renewal-leads')
+        ->name('api.renewal-leads.')
+        ->controller(RenewalCallingController::class)
+        ->group(function () {
+
+        Route::get('/', 'index')
+            ->name('index');
+
+        Route::post('/{renewalLead}/call-status', 'callStatus')
+            ->whereNumber('renewalLead')
+            ->name('call-status');
+
+        Route::get('/{renewalLead}/call-history', 'history')
+            ->whereNumber('renewalLead')
+            ->name('call-history');
+
+        Route::get(
+            '/{renewalLead}/recording/{history}',
+            'recording'
+        )
+            ->whereNumber(['renewalLead', 'history'])
+            ->name('recording');
+    });
+
+
+
+
+
+
+
 
     Route::post(
         'calling-activity/call-started',

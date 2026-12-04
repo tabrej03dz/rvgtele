@@ -50,15 +50,35 @@ Route::middleware(['auth'])->group(function () {
 
 
     Route::prefix('renewal-leads')
-        ->name('renewal-leads.')
-        ->controller(RenewalLeadController::class)
-        ->group(function () {
-            Route::get('/', 'index')->name('index');
+    ->name('renewal-leads.')
+    ->controller(RenewalLeadController::class)
+    ->group(function () {
 
-            Route::get('/{renewalLead}', 'show')
-                ->whereNumber('renewalLead')
-                ->name('show');
-        });
+        Route::get('/', 'index')
+            ->name('index');
+
+        Route::post('/bulk-assign', 'bulkAssign')
+            ->name('bulk-assign');
+
+        Route::get('/{renewalLead}', 'show')
+            ->whereNumber('renewalLead')
+            ->name('show');
+
+        Route::post('/{renewalLead}/assign', 'assign')
+            ->whereNumber('renewalLead')
+            ->name('assign');
+
+        Route::get('/{renewalLead}/history', 'history')
+            ->whereNumber('renewalLead')
+            ->name('history');
+
+        Route::get(
+            '/{renewalLead}/recording/{history}',
+            'recording'
+        )
+            ->whereNumber(['renewalLead', 'history'])
+            ->name('recording');
+    });
 
 
         Route::middleware('role:super_admin')

@@ -17,8 +17,6 @@ class CallHistory extends Model
         'call_duration' => 'integer',
     ];
 
-    
-
     public function lead()
     {
         return $this->belongsTo(
@@ -28,9 +26,15 @@ class CallHistory extends Model
         );
     }
 
-    /**
-     * Call kis user ne kiya
-     */
+    public function renewalLead()
+    {
+        return $this->belongsTo(
+            RenewalLead::class,
+            'renewal_lead_id',
+            'id'
+        );
+    }
+
     public function user()
     {
         return $this->belongsTo(
@@ -38,5 +42,5 @@ class CallHistory extends Model
             'user_id',
             'id'
         );
-    } 
+    }
 }

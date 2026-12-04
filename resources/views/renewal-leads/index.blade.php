@@ -3,89 +3,897 @@
 @section('title', 'Renewal Leads')
 
 @section('content')
-<div class="space-y-4">
-    <h1 class="text-xl font-bold text-slate-900">Renewal Leads</h1>
 
-    <form method="GET" action="{{ route('renewal-leads.index') }}"
-          class="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
-        <label class="flex min-w-52 flex-1 flex-col gap-1 text-sm font-medium text-slate-700">
-            Search customer
-            <input type="search" name="q" value="{{ $search }}" maxlength="100"
-                   placeholder="Name, business or phone"
-                   class="rounded-lg border border-slate-300 px-3 py-2">
-        </label>
+<div class="space-y-3">
 
-        <label class="flex flex-col gap-1 text-sm font-medium text-slate-700">
-            Package expiry
-            <select name="package" class="rounded-lg border border-slate-300 px-3 py-2">
-                <option value="">All customers</option>
-                <option value="expiring_soon" @selected($packageFilter === 'expiring_soon')>
-                    Expires in the next 30 days
+    <h1 class="text-xl font-bold text-slate-900">
+        Renewal Leads
+    </h1>
+
+    @if(session('success'))
+
+        <div class="rounded-lg bg-green-50 p-3 text-sm text-green-700">
+            {{ session('success') }}
+        </div>
+
+    @endif
+
+    @if(session('error'))
+
+        <div class="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+            {{ session('error') }}
+        </div>
+
+    @endif
+
+    @if($errors->any())
+
+        <div class="rounded-lg bg-red-50 p-3 text-sm text-red-700">
+
+            @foreach($errors->all() as $error)
+
+                <div>{{ $error }}</div>
+
+            @endforeach
+
+        </div>
+
+    @endif
+
+
+    {{-- Filters --}}
+
+    <form
+        method="GET"
+        action="{{ route('renewal-leads.index') }}"
+        class="flex flex-wrap items-end gap-2 rounded-xl border bg-white p-3"
+    >
+
+        <div class="flex-1 min-w-48">
+
+            <label class="block text-xs text-slate-500">
+                Search customer
+            </label>
+
+            <input
+                type="search"
+                name="q"
+                value="{{ $search }}"
+                placeholder="Name, business or mobile"
+                class="w-full rounded-md border px-3 py-2 text-sm"
+            >
+
+        </div>
+
+        <div>
+
+            <label class="block text-xs text-slate-500">
+                Package
+            </label>
+
+            <select
+                name="package"
+                class="rounded-md border px-3 py-2 text-sm"
+            >
+
+                <option value="">
+                    All Packages
                 </option>
-            </select>
-        </label>
 
-        <button class="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white">
+                <option
+                    value="expiring_soon"
+                    @selected($packageFilter === 'expiring_soon')
+                >
+                    Expiring in 30 days
+                </option>
+
+            </select>
+
+        </div>
+
+        @if($canAssign)
+
+            <div>
+
+                <label class="block text-xs text-slate-500">
+                    Assignment
+                </label>
+
+                <select
+                    name="assignment"
+                    class="rounded-md border px-3 py-2 text-sm"
+                >
+
+                    <option value="">
+                        All Leads
+                    </option>
+
+                    <option
+                        value="assigned"
+                        @selected(request('assignment') === 'assigned')
+                    >
+                        Assigned
+                    </option>
+
+                    <option
+                        value="unassigned"
+                        @selected(request('assignment') === 'unassigned')
+                    >
+                        Unassigned
+                    </option>
+
+                </select>
+
+            </div>
+
+            <div>
+
+                <label class="block text-xs text-slate-500">
+                    Employee
+                </label>
+
+                <select
+                    name="employee_id"
+                    class="rounded-md border px-3 py-2 text-sm"
+                >
+
+                    <option value="">
+                        All Employees
+                    </option>
+
+                    @foreach($employees as $employee)
+
+                        <option
+                            value="{{ $employee->id }}"
+                            @selected(request('employee_id') == $employee->id)
+                        >
+
+                            {{ $employee->name }}
+
+                        </option>
+
+                    @endforeach
+
+                </select>
+
+            </div>
+
+        @endif
+
+        <button
+            class="rounded-md bg-slate-900 px-4 py-2 text-sm text-white"
+        >
             Filter
         </button>
 
-        @if($search !== '' || $packageFilter !== '')
-            <a href="{{ route('renewal-leads.index') }}"
-               class="px-2 py-2 text-sm font-medium text-slate-600">Clear</a>
-        @endif
+        <a
+            href="{{ route('renewal-leads.index') }}"
+            class="px-3 py-2 text-sm text-slate-600"
+        >
+            Clear
+        </a>
+
     </form>
 
-    <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-        <table class="w-full whitespace-nowrap text-left text-sm">
+
+    {{-- Bulk Assignment --}}
+
+    @if($canAssign)
+
+        <form
+            id="renewal-bulk-form"
+            method="POST"
+            action="{{ route('renewal-leads.bulk-assign') }}"
+            class="flex flex-wrap items-center gap-3 rounded-lg border bg-white p-3"
+        >
+
+            @csrf
+
+            <span
+                id="renewal-selected-count"
+                class="text-sm font-medium text-slate-600"
+            >
+                0 Selected
+            </span>
+
+            <select
+                name="assigned_to"
+                required
+                class="rounded-md border px-3 py-2 text-sm"
+            >
+
+                <option value="">
+                    Select Employee
+                </option>
+
+                @foreach($employees as $employee)
+
+                    <option value="{{ $employee->id }}">
+                        {{ $employee->name }}
+                    </option>
+
+                @endforeach
+
+            </select>
+
+            <button
+                type="submit"
+                id="renewal-bulk-button"
+                disabled
+                class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+            >
+                Assign Selected
+            </button>
+
+        </form>
+
+    @endif
+
+
+    {{-- Renewal Leads Table --}}
+
+    <div class="overflow-x-auto rounded-xl border bg-white">
+
+        <table class="w-full whitespace-nowrap text-left text-xs">
+
             <thead class="bg-slate-50 text-slate-600">
+
                 <tr>
-                    <th class="px-4 py-3">Customer</th>
-                    <th class="px-4 py-3">Phone</th>
-                    <th class="px-4 py-3">City</th>
-                    <th class="px-4 py-3">Customer status</th>
-                    <th class="px-4 py-3">Packages</th>
-                    <th class="px-4 py-3">Action</th>
+
+                    @if($canAssign)
+
+                        <th class="px-3 py-3">
+
+                            <input
+                                type="checkbox"
+                                id="renewal-select-all"
+                            >
+
+                        </th>
+
+                    @endif
+
+                    <th class="px-3 py-3">Customer</th>
+
+                    <th class="px-3 py-3">Phone</th>
+
+                    <th class="px-3 py-3">City</th>
+
+                    <th class="px-3 py-3">Customer Status</th>
+
+                    <th class="px-3 py-3">Packages</th>
+
+                    <th class="px-3 py-3">Assigned To</th>
+
+                    <th class="px-3 py-3">Call Status</th>
+
+                    <th class="px-3 py-3">Action</th>
+
                 </tr>
+
             </thead>
 
             <tbody class="divide-y divide-slate-100">
-            @forelse($leads as $lead)
-                <tr>
-                    <td class="px-4 py-3">
-                        <div class="font-semibold text-slate-900">{{ $lead->name ?: '—' }}</div>
-                        @if($lead->business_name)
-                            <div class="text-xs text-slate-500">{{ $lead->business_name }}</div>
+
+                @forelse($leads as $lead)
+
+                    <tr class="hover:bg-slate-50">
+
+                        @if($canAssign)
+
+                            <td class="px-3 py-2">
+
+                                <input
+                                    type="checkbox"
+                                    name="lead_ids[]"
+                                    value="{{ $lead->id }}"
+                                    form="renewal-bulk-form"
+                                    class="renewal-checkbox"
+                                >
+
+                            </td>
+
                         @endif
-                    </td>
-                    <td class="px-4 py-3">{{ $lead->phone ?: '—' }}</td>
-                    <td class="px-4 py-3">{{ $lead->city ?: '—' }}</td>
-                    <td class="px-4 py-3">
-                        {{ match ((string) $lead->customer_status) {
-                            '1' => 'Active',
-                            '0', 'inactive' => 'Inactive',
-                            'new' => 'New',
-                            default => '—',
-                        } }}
-                    </td>
-                    <td class="px-4 py-3">{{ $lead->packages_count }}</td>
-                    <td class="px-4 py-3">
-                        <a href="{{ route('renewal-leads.show', $lead->id) }}"
-                           class="font-semibold text-blue-700 hover:underline">
-                            View Packages
-                        </a>
-                    </td>
-                </tr>
-            @empty
-                <tr>
-                    <td colspan="6" class="px-4 py-10 text-center text-slate-500">
-                        No renewal leads found.
-                    </td>
-                </tr>
-            @endforelse
+
+                        <td class="px-3 py-2">
+
+                            <div class="font-semibold text-slate-900">
+
+                                {{ $lead->business_name ?: $lead->name }}
+
+                            </div>
+
+                            <div class="text-slate-500">
+
+                                {{ $lead->name }}
+
+                            </div>
+
+                            <div class="text-slate-400">
+
+                                ID: {{ $lead->id }}
+
+                            </div>
+
+                        </td>
+
+                        <td class="px-3 py-2">
+
+                            {{ $lead->phone ?: '—' }}
+
+                        </td>
+
+                        <td class="px-3 py-2">
+
+                            {{ $lead->city ?: '—' }}
+
+                        </td>
+
+                        <td class="px-3 py-2">
+
+                            {{ match ((string) $lead->customer_status) {
+
+                                '1' => 'Active',
+
+                                '0', 'inactive' => 'Inactive',
+
+                                'new' => 'New',
+
+                                default => $lead->customer_status ?: '—',
+
+                            } }}
+
+                        </td>
+
+                        <td class="px-3 py-2">
+
+                            {{ $lead->packages_count }}
+
+                        </td>
+
+                        <td class="px-3 py-2">
+
+                            @if($canAssign)
+
+                                <form
+                                    method="POST"
+                                    action="{{ route('renewal-leads.assign', $lead->id) }}"
+                                    class="flex items-center gap-1"
+                                >
+
+                                    @csrf
+
+                                    <select
+                                        name="assigned_to"
+                                        required
+                                        class="max-w-36 rounded border px-2 py-1.5 text-xs"
+                                    >
+
+                                        <option value="">
+                                            Select Employee
+                                        </option>
+
+                                        @foreach($employees as $employee)
+
+                                            <option
+                                                value="{{ $employee->id }}"
+                                                @selected($lead->assigned_to == $employee->id)
+                                            >
+
+                                                {{ $employee->name }}
+
+                                            </option>
+
+                                        @endforeach
+
+                                    </select>
+
+                                    <button
+                                        class="rounded bg-blue-600 px-2 py-1.5 text-white"
+                                    >
+
+                                        {{ $lead->assigned_to ? 'Reassign' : 'Assign' }}
+
+                                    </button>
+
+                                </form>
+
+                            @else
+
+                                {{ $lead->assignedUser?->name ?? 'Unassigned' }}
+
+                            @endif
+
+                        </td>
+
+                        <td class="px-3 py-2">
+
+                            <span class="rounded bg-slate-100 px-2 py-1 font-medium">
+
+                                {{ ucwords(str_replace('_', ' ', $lead->call_status)) }}
+
+                            </span>
+
+                            <div class="mt-1 text-slate-400">
+
+                                {{ $lead->call_histories_count }} Calls
+
+                            </div>
+
+                        </td>
+
+                        <td class="px-3 py-2">
+
+                            <div class="flex items-center gap-2">
+
+                                <a
+                                    href="{{ route('renewal-leads.show', $lead->id) }}"
+                                    class="font-medium text-blue-700"
+                                >
+                                    View Packages
+                                </a>
+
+                                <button
+                                    type="button"
+                                    data-id="{{ $lead->id }}"
+                                    data-url="{{ route('renewal-leads.history', $lead->id) }}"
+                                    onclick="toggleRenewalHistory(this)"
+                                    aria-expanded="false"
+                                    class="rounded border px-2 py-1.5 font-medium text-slate-700"
+                                >
+                                    View History
+                                </button>
+
+                            </div>
+
+                        </td>
+
+                    </tr>
+
+
+                    {{-- Expandable Call History --}}
+
+                    <tr
+                        id="renewal-history-{{ $lead->id }}"
+                        class="hidden bg-slate-50"
+                    >
+
+                        <td
+                            colspan="{{ $canAssign ? 9 : 8 }}"
+                            class="p-3"
+                        >
+
+                            <div
+                                id="renewal-content-{{ $lead->id }}"
+                                class="space-y-2"
+                            ></div>
+
+                        </td>
+
+                    </tr>
+
+                @empty
+
+                    <tr>
+
+                        <td
+                            colspan="{{ $canAssign ? 9 : 8 }}"
+                            class="p-10 text-center text-slate-500"
+                        >
+
+                            No renewal leads found.
+
+                        </td>
+
+                    </tr>
+
+                @endforelse
+
             </tbody>
+
         </table>
+
     </div>
 
     {{ $leads->links() }}
+
 </div>
+
+
+<script>
+
+const selectAll = document.getElementById('renewal-select-all');
+
+const checkboxes = Array.from(
+    document.querySelectorAll('.renewal-checkbox')
+);
+
+const bulkButton = document.getElementById('renewal-bulk-button');
+
+function updateRenewalSelectedCount() {
+
+    const count = checkboxes.filter(
+        checkbox => checkbox.checked
+    ).length;
+
+    const counter = document.getElementById(
+        'renewal-selected-count'
+    );
+
+    if (counter) {
+
+        counter.textContent = count + ' Selected';
+    }
+
+    if (bulkButton) {
+
+        bulkButton.disabled = count === 0;
+    }
+
+    if (selectAll) {
+
+        selectAll.checked =
+            count > 0 && count === checkboxes.length;
+
+        selectAll.indeterminate =
+            count > 0 && count < checkboxes.length;
+    }
+}
+
+if (selectAll) {
+
+    selectAll.addEventListener('change', function () {
+
+        checkboxes.forEach(checkbox => {
+
+            checkbox.checked = selectAll.checked;
+        });
+
+        updateRenewalSelectedCount();
+    });
+}
+
+checkboxes.forEach(checkbox => {
+
+    checkbox.addEventListener(
+        'change',
+        updateRenewalSelectedCount
+    );
+});
+
+const bulkForm = document.getElementById('renewal-bulk-form');
+
+if (bulkForm) {
+
+    bulkForm.addEventListener('submit', function (event) {
+
+        if (!checkboxes.some(item => item.checked)) {
+
+            event.preventDefault();
+
+            return;
+        }
+
+        if (!confirm('Assign selected renewal leads?')) {
+
+            event.preventDefault();
+        }
+    });
+}
+
+
+function toggleRenewalHistory(button) {
+
+    const id = button.dataset.id;
+
+    const row = document.getElementById(
+        'renewal-history-' + id
+    );
+
+    const content = document.getElementById(
+        'renewal-content-' + id
+    );
+
+    if (!row.classList.contains('hidden')) {
+
+        row.classList.add('hidden');
+
+        button.textContent = 'View History';
+
+        button.setAttribute('aria-expanded', 'false');
+
+        row.querySelectorAll('audio').forEach(audio => {
+
+            audio.pause();
+        });
+
+        return;
+    }
+
+    row.classList.remove('hidden');
+
+    button.textContent = 'Hide History';
+
+    button.setAttribute('aria-expanded', 'true');
+
+    loadRenewalHistory(button.dataset.url, content);
+}
+
+
+async function loadRenewalHistory(
+    url,
+    container,
+    append = false
+) {
+
+    const requestId = String(
+        Number(container.dataset.requestId || 0) + 1
+    );
+
+    container.dataset.requestId = requestId;
+
+    if (!append) {
+
+        container.querySelectorAll('audio').forEach(audio => {
+
+            audio.pause();
+        });
+
+        container.textContent = 'Loading history...';
+    }
+
+    try {
+
+        const response = await fetch(url, {
+
+            credentials: 'same-origin',
+
+            headers: {
+                'Accept': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest'
+            }
+
+        });
+
+        if (!response.ok) {
+
+            throw new Error('Unable to load history.');
+        }
+
+        const result = await response.json();
+
+        if (container.dataset.requestId !== requestId) {
+
+            return;
+        }
+
+        if (!append) {
+
+            container.replaceChildren();
+
+            const heading = document.createElement('div');
+
+            heading.className =
+                'font-semibold text-sm text-slate-700';
+
+            heading.textContent =
+                'Renewal Call History — '
+                + (result.total || 0)
+                + ' Calls';
+
+            container.appendChild(heading);
+        }
+
+        container.querySelector('.renewal-more')?.remove();
+
+        if (!result.data || !result.data.length) {
+
+            if (!append) {
+
+                container.textContent =
+                    'No renewal call history available.';
+            }
+
+            return;
+        }
+
+        result.data.forEach(call => {
+
+            const card = document.createElement('div');
+
+            card.className =
+                'rounded-lg border bg-white px-3 py-2';
+
+            const header = document.createElement('div');
+
+            header.className =
+                'flex flex-wrap items-center justify-between gap-2';
+
+            const status = document.createElement('span');
+
+            const value = String(
+                call.call_status || 'completed'
+            );
+
+            status.textContent =
+                value.replaceAll('_', ' ').toUpperCase();
+
+            status.className =
+                'rounded px-2 py-1 text-xs font-semibold';
+
+            if (
+                call.call_type === 'missed'
+                || value === 'missed'
+            ) {
+
+                status.textContent = 'MISSED CALL';
+
+                status.classList.add(
+                    'bg-red-100',
+                    'text-red-700'
+                );
+
+            } else if (value === 'demo_sent') {
+
+                status.classList.add(
+                    'bg-green-100',
+                    'text-green-700'
+                );
+
+            } else {
+
+                status.classList.add(
+                    'bg-slate-100',
+                    'text-slate-700'
+                );
+            }
+
+            const date = document.createElement('span');
+
+            date.className = 'text-xs text-slate-500';
+
+            date.textContent = call.date || '—';
+
+            header.append(status, date);
+
+            card.appendChild(header);
+
+            const details = document.createElement('div');
+
+            details.className =
+                'mt-2 whitespace-normal text-xs text-slate-600';
+
+            const seconds = Number(call.duration || 0);
+
+            const duration = [
+                Math.floor(seconds / 3600),
+                Math.floor((seconds % 3600) / 60),
+                seconds % 60
+            ].map(value =>
+                String(value).padStart(2, '0')
+            ).join(':');
+
+            details.textContent =
+
+                'Employee: ' + (call.employee || 'Unknown')
+
+                + ' | Mobile: ' + (call.mobile || '—')
+
+                + ' | Type: ' + (
+                    call.call_type
+                    || call.direction
+                    || '—'
+                )
+
+                + ' | Duration: ' + duration;
+
+            card.appendChild(details);
+
+            if (call.remarks) {
+
+                const remarks = document.createElement('div');
+
+                remarks.className =
+                    'mt-2 whitespace-pre-wrap text-xs text-slate-600';
+
+                remarks.textContent =
+                    'Remarks: ' + call.remarks;
+
+                card.appendChild(remarks);
+            }
+
+            if (call.recording_url) {
+
+                const audio = document.createElement('audio');
+
+                audio.controls = true;
+
+                audio.preload = 'none';
+
+                audio.src = call.recording_url;
+
+                audio.className = 'mt-2 h-9 w-full max-w-sm';
+
+                audio.addEventListener('play', function () {
+
+                    document.querySelectorAll('audio')
+                        .forEach(other => {
+
+                            if (other !== audio) {
+
+                                other.pause();
+                            }
+                        });
+                });
+
+                card.appendChild(audio);
+
+            } else {
+
+                const message = document.createElement('div');
+
+                message.className =
+                    'mt-2 text-xs text-slate-400';
+
+                message.textContent =
+                    'No recording available';
+
+                card.appendChild(message);
+            }
+
+            container.appendChild(card);
+        });
+
+        if (result.next_page_url) {
+
+            const more = document.createElement('button');
+
+            more.type = 'button';
+
+            more.className =
+                'renewal-more rounded border bg-white px-3 py-2 text-xs';
+
+            more.textContent = 'Load Older Calls';
+
+            more.onclick = function () {
+
+                more.disabled = true;
+
+                loadRenewalHistory(
+                    result.next_page_url,
+                    container,
+                    true
+                ).finally(() => {
+
+                    more.disabled = false;
+                });
+            };
+
+            container.appendChild(more);
+        }
+
+    } catch (error) {
+
+        if (container.dataset.requestId !== requestId) {
+
+            return;
+        }
+
+        const message = document.createElement('div');
+
+        message.className = 'text-sm text-red-600';
+
+        message.textContent = error.message;
+
+        if (!append) {
+
+            container.replaceChildren();
+        }
+
+        container.appendChild(message);
+    }
+}
+
+</script>
+
 @endsection
