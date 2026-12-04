@@ -537,10 +537,14 @@
     .calling-report .cr-row-actions { flex-wrap: wrap; }
     .calling-report .cr-badge { padding: 2px 5px; }
     .calling-report .cr-pagination { padding: 8px; }
-    #cr-history-dialog { width: min(960px, 94vw); max-height: 86vh; border: 1px solid #dce3ec; border-radius: 12px; padding: 0; color: #18233c; background: white; }
-    #cr-history-dialog::backdrop { background: #0f172a99; }
-    .cr-dialog-head { position: sticky; top: 0; background: white; border-bottom: 1px solid #e1e7ef; padding: 12px 16px; display:flex; justify-content:space-between; align-items:center; z-index:1; }
-    #cr-history-body { padding: 12px; }
+    .calling-report .cr-history-row > td { padding: 8px 12px 12px; background: #f4f7fb; }
+    .cr-inline-history { border-left: 3px solid #2563eb; padding: 10px 12px; }
+    .cr-inline-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+    .cr-inline-body { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:8px; }
+    .cr-inline-body > strong, .cr-inline-body > p { grid-column:1 / -1; }
+    .cr-history-entry { background:white; }
+    .cr-history-chevron { transition: transform .15s; }
+    [data-history-url][aria-expanded="true"] .cr-history-chevron { transform: rotate(180deg); }
     .cr-history-entry { border:1px solid #e1e7ef; border-radius:8px; padding:10px; margin-bottom:8px; }
     .cr-history-entry p { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
     .cr-history-entry audio { width: min(100%, 420px); height: 36px; display:block; margin-top:6px; }
@@ -1468,12 +1472,14 @@
                                         class="cr-button"
                                         data-history-url="{{ route('calling-crm.history', ['history' => $call->id]) }}"
                                         data-history-name="{{ $leadName }} · {{ $mobile }}"
-                                        aria-haspopup="dialog">
+                                        aria-expanded="false"
+                                        aria-controls="cr-inline-history-{{ $call->id }}">
 
                                         <i data-lucide="history"
                                             class="cr-icon"></i>
 
-                                        View History
+                                        <span data-history-label>View History</span>
+                                        <i data-lucide="chevron-down" class="cr-icon cr-history-chevron"></i>
 
                                     </button>
 
@@ -1482,7 +1488,18 @@
                             </td>
 
                         </tr>
-
+                        <tr class="cr-history-row" id="cr-inline-history-{{ $call->id }}" hidden>
+                            <td colspan="8">
+                                <div class="cr-inline-history">
+                                    <div class="cr-inline-head">
+                                        <div><strong>Complete Call History</strong><div class="cr-detail">{{ $leadName }} · {{ $mobile }}</div></div>
+                                        <button type="button" class="cr-button" data-history-close>Hide History ▲</button>
+                                    </div>
+                                    <div class="cr-inline-body" data-history-body aria-live="polite"></div>
+                                    <button type="button" class="cr-button" data-history-more hidden>Load older calls</button>
+                                </div>
+                            </td>
+                        </tr>
 
                     @empty
 
@@ -1524,11 +1541,7 @@
     {{-- Existing Reminder Popup --}}
 
     @include('calling-crm.reminder-dialog')
-<dialog id="cr-history-dialog" aria-labelledby="cr-history-title">
-    <div class="cr-dialog-head"><div><strong id="cr-history-title">Complete Call History</strong><div id="cr-history-subtitle" class="cr-detail"></div></div><button type="button" class="cr-button" id="cr-history-close">Close ×</button></div>
-    <div id="cr-history-body" aria-live="polite"></div>
-    <div style="padding:0 12px 12px"><button type="button" class="cr-button" id="cr-history-more" hidden>Load older calls</button></div>
-</dialog>
+
 
 
 </div>
@@ -1582,26 +1595,25 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
-    const dialog = document.getElementById('cr-history-dialog');
-    const historyBody = document.getElementById('cr-history-body');
-    const more = document.getElementById('cr-history-more');
-    let nextUrl = null, requestVersion = 0;
     function line(parent, value, tag = 'p') {
         const el = document.createElement(tag);
         el.textContent = value;
         parent.appendChild(el);
         return el;
     }
-    async function loadHistory(url, append = false) {
-        const version = ++requestVersion;
+    async function loadHistory(state, url, append = false) {
+        const {body: historyBody, more} = state;
+        const version = ++state.version;
         more.hidden = true;
         if (!append) historyBody.replaceChildren();
+        historyBody.querySelectorAll(".cr-history-load-error").forEach(el => el.remove());
+        state.retryAppend = true;
         const loading = line(historyBody, 'Loading call history…');
         try {
             const response = await fetch(url, {credentials:'same-origin', headers:{Accept:'application/json'}, cache:'no-store'});
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const data = await response.json();
-            if (version !== requestVersion) return;
+            if (version !== state.version) return;
             loading.remove();
             if (!append) line(historyBody, 'Total calls: ' + data.total, 'strong');
             for (const call of data.data) {
@@ -1614,27 +1626,48 @@ document.addEventListener('DOMContentLoaded', function () {
                 line(entry, 'Remarks: ' + (call.remarks || 'No remarks'));
                 if (call.recording_url) {
                     const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'none'; audio.src = call.recording_url;
-                    audio.addEventListener('play', () => historyBody.querySelectorAll('audio').forEach(other => {if(other !== audio) other.pause();}));
+                    audio.addEventListener('play', () => document.querySelectorAll('.cr-inline-history audio').forEach(other => {if(other !== audio) other.pause();}));
                     audio.addEventListener('error', () => {if(!entry.querySelector('.cr-audio-error')) line(entry,'Recording unavailable or unsupported by this browser.').className='cr-audio-error';});
                     entry.appendChild(audio);
                     const link = document.createElement('a'); link.href=call.recording_url; link.target='_blank'; link.rel='noopener'; link.textContent='Open recording'; entry.appendChild(link);
                 } else line(entry, 'No recording available');
                 historyBody.appendChild(entry);
             }
-            nextUrl = data.next_page_url; more.hidden = !nextUrl;
+            state.nextUrl = data.next_page_url; more.hidden = !state.nextUrl;
+            more.textContent = "Load older calls";
         } catch (error) {
-            if (version !== requestVersion) return;
+            if (version !== state.version) return;
             loading.textContent = 'Could not load history. ' + error.message;
-            nextUrl = url; more.hidden = false;
+            state.nextUrl = url; state.retryAppend = append; more.hidden = false; more.textContent = "Retry"; loading.classList.add("cr-history-load-error");
         }
     }
-    document.querySelectorAll('[data-history-url]').forEach(button => button.addEventListener('click', () => {
-        document.getElementById('cr-history-subtitle').textContent = button.dataset.historyName;
-        dialog.showModal(); loadHistory(button.dataset.historyUrl);
-    }));
-    more.addEventListener('click', () => {if(nextUrl) loadHistory(nextUrl, true);});
-    document.getElementById('cr-history-close').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => {requestVersion++; historyBody.querySelectorAll('audio').forEach(a => a.pause()); historyBody.replaceChildren(); nextUrl=null; more.hidden=true;});
+    document.querySelectorAll('[data-history-url]').forEach(button => {
+        const row = document.getElementById(button.getAttribute('aria-controls'));
+        if (!row) return;
+        const state = {body: row.querySelector('[data-history-body]'), more: row.querySelector('[data-history-more]'), version: 0, nextUrl: null, retryAppend: true};
+        const label = button.querySelector('[data-history-label]');
+        function closeHistory() {
+            state.version++;
+            state.body.querySelectorAll('audio').forEach(audio => audio.pause());
+            state.body.replaceChildren();
+            state.nextUrl = null;
+            state.more.hidden = true;
+            row.hidden = true;
+            button.setAttribute('aria-expanded', 'false');
+            label.textContent = 'View History';
+        }
+        button.addEventListener('click', () => {
+            if (!row.hidden) { closeHistory(); return; }
+            row.hidden = false;
+            button.setAttribute('aria-expanded', 'true');
+            label.textContent = 'Hide History';
+            loadHistory(state, button.dataset.historyUrl);
+        });
+        row.querySelector('[data-history-close]').addEventListener('click', closeHistory);
+        state.more.addEventListener('click', () => {
+            if (state.nextUrl) loadHistory(state, state.nextUrl, state.retryAppend);
+        });
+    });
 
     /*
     |--------------------------------------------------------------------------
