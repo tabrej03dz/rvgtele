@@ -534,6 +534,12 @@
     .calling-report .cr-avatar { display: none; }
     .calling-report .cr-detail { margin-top: 1px; }
     .calling-report .cr-button { padding: 4px 7px; font-size: 11px; }
+    .calling-report .cr-mobile-call { margin-top: 6px; background: #059669; color: white; border-color: #059669; }
+    .calling-report .cr-mobile-call:hover { background: #047857; }
+    .calling-report .cr-mobile-call:disabled { opacity: .65; cursor: wait; }
+    .cr-call-feedback { display:block; max-width: 220px; white-space:normal; overflow-wrap:anywhere; font-size:11px; margin-top:4px; }
+    .cr-call-feedback[data-error="true"] { color:#b91c1c; }
+    .cr-call-feedback[data-error="false"] { color:#166534; }
     .calling-report .cr-row-actions { flex-wrap: wrap; }
     .calling-report .cr-badge { padding: 2px 5px; }
     .calling-report .cr-pagination { padding: 8px; }
@@ -1241,6 +1247,15 @@
 
                             $rowId = 'call-details-' . $call->id;
 
+                            $canCallMobile = $lead
+                                && !$lead->trashed()
+                                && auth()->user()->is_active
+                                && !$lead->do_not_call
+                                && filled($lead->mobile)
+                                && (int) $lead->company_id === (int) auth()->user()->company_id
+                                && (auth()->user()->hasAnyRole(['super_admin', 'admin'])
+                                    || (int) $lead->assigned_to === (int) auth()->id());
+
                             $canSetReminder = $lead
                                 && !$lead->trashed()
                                 && auth()->user()->is_active
@@ -1383,6 +1398,18 @@
 
                                 @endif
 
+                                @if($canCallMobile)
+                                    <div>
+                                        <button type="button" class="cr-button cr-mobile-call"
+                                            data-mobile-call-url="{{ route('leads.call-on-mobile', $lead) }}"
+                                            title="Call {{ $lead->mobile }} on your registered mobile">
+                                            <i data-lucide="phone-call" class="cr-icon"></i>
+                                            <span data-mobile-call-label>Call</span>
+                                        </button>
+                                        <span class="cr-call-feedback" data-mobile-call-feedback role="status" aria-live="polite"></span>
+                                    </div>
+                                @endif
+
                             </td>
 
 
@@ -1456,6 +1483,11 @@
                                             data-set-call-reminder
                                             data-reminder-url="{{ route('calling-crm.reminders.store', ['lead' => $lead->id]) }}"
                                             data-lead-name="{{ $leadName }}"
+                                            data-lead-id="{{ $lead->id }}"
+                                            data-lead-mobile="{{ $lead->mobile ?: $mobile }}"
+                                            data-lead-category="{{ $categoryName }}"
+                                            data-lead-employee="{{ $employeeName }}"
+                                            data-lead-status="{{ $statusLabels[$callStatus] ?? ucwords(str_replace('_', ' ', $callStatus)) }}"
                                             aria-haspopup="dialog">
 
                                             <i data-lucide="bell-plus"
@@ -1556,6 +1588,45 @@ document.addEventListener('DOMContentLoaded', function () {
     | Custom Date Fields
     |--------------------------------------------------------------------------
     */
+
+    let mobileCallPending = false;
+    let mobileCallCooldown = 0;
+    document.querySelectorAll('[data-mobile-call-url]').forEach(button => {
+        button.addEventListener('click', async () => {
+            if (mobileCallPending || Date.now() < mobileCallCooldown) return;
+            const label = button.querySelector('[data-mobile-call-label]');
+            const feedback = button.parentElement.querySelector('[data-mobile-call-feedback]');
+            const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+            if (!csrf) { feedback.dataset.error = 'true'; feedback.textContent = 'Session token missing. Refresh the page.'; return; }
+            mobileCallPending = true;
+            document.querySelectorAll('[data-mobile-call-url]').forEach(el => el.disabled = true);
+            label.textContent = 'Sending...';
+            feedback.textContent = '';
+            try {
+                const response = await fetch(button.dataset.mobileCallUrl, {
+                    method: 'POST', credentials: 'same-origin',
+                    headers: {'Accept':'application/json','Content-Type':'application/json','X-CSRF-TOKEN':csrf},
+                    body: JSON.stringify({})
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || data.status !== true) throw new Error(data.message || 'Unable to send call to mobile (HTTP ' + response.status + ').');
+                label.textContent = 'Sent ✓';
+                feedback.dataset.error = 'false';
+                feedback.textContent = data.message || 'Call request sent to mobile.';
+            } catch (error) {
+                label.textContent = 'Call';
+                feedback.dataset.error = 'true';
+                feedback.textContent = error.message || 'Unable to send call.';
+            } finally {
+                mobileCallPending = false;
+                mobileCallCooldown = Date.now() + 2000;
+                setTimeout(() => {
+                    label.textContent = 'Call';
+                    if (!mobileCallPending) document.querySelectorAll('[data-mobile-call-url]').forEach(el => el.disabled = false);
+                }, 2000);
+            }
+        });
+    });
 
     const dateRange = document.getElementById('cr-date-range');
 

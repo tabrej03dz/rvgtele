@@ -2,10 +2,11 @@
     #call-reminder-dialog {
         position: fixed;
         inset: 0;
-        width: min(440px, calc(100% - 32px));
+        width: min(720px, calc(100% - 32px));
+        box-sizing: border-box;
         max-height: calc(100vh - 32px);
         margin: auto;
-        padding: 22px;
+        padding: 28px;
         overflow: auto;
         border: 1px solid #dce4f3;
         border-radius: 14px;
@@ -15,7 +16,12 @@
     }
 
     #call-reminder-dialog::backdrop { background: #10193675; }
-    #call-reminder-dialog h2 { margin: 0; }
+    #call-reminder-dialog h2 { margin: 0; font-size: 23px; font-weight: 700; }
+    #call-reminder-dialog .reminder-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:16px 0; }
+    #call-reminder-dialog .reminder-summary > div { background:#f8fafc; border:1px solid #e2e8f0; border-radius:9px; padding:12px; min-width:0; }
+    #call-reminder-dialog .reminder-summary small { display:block; color:#64748b; font-size:11px; }
+    #call-reminder-dialog .reminder-summary strong { display:block; font-size:14px; overflow-wrap:anywhere; white-space:normal; }
+    @media(max-width:540px) { #call-reminder-dialog {padding:16px;} #call-reminder-dialog .reminder-summary {grid-template-columns:1fr;} }
     #call-reminder-dialog .reminder-fields { display: grid; gap: 13px; margin-top: 16px; }
     #call-reminder-dialog label { display: grid; gap: 5px; font-weight: 600; }
     #call-reminder-dialog input,
@@ -36,14 +42,21 @@
 
 <dialog id="call-reminder-dialog" aria-labelledby="call-reminder-title">
     <h2 id="call-reminder-title">Set Reminder</h2>
-    <p class="cr-subtitle" data-reminder-lead></p>
+    <div class="reminder-summary">
+        <div><small>Lead / Business</small><strong data-reminder-lead></strong></div>
+        <div><small>Lead ID</small><strong data-reminder-value="leadId"></strong></div>
+        <div><small>Mobile Number</small><strong data-reminder-value="leadMobile"></strong></div>
+        <div><small>Category</small><strong data-reminder-value="leadCategory"></strong></div>
+        <div><small>Calling Employee</small><strong data-reminder-value="leadEmployee"></strong></div>
+        <div><small>Selected Call Status</small><strong data-reminder-value="leadStatus"></strong></div>
+    </div>
 
     <form class="reminder-fields" method="post">
         @csrf
 
         <label>
             Reminder Message
-            <textarea name="message" rows="3" maxlength="500" required autofocus></textarea>
+            <textarea name="message" rows="5" maxlength="500" required autofocus></textarea>
         </label>
 
         <label>
@@ -79,7 +92,10 @@
         trigger = button;
         form.reset();
         form.action = button.dataset.reminderUrl;
-        lead.textContent = button.dataset.leadName;
+        lead.textContent = button.dataset.leadName || '—';
+        dialog.querySelectorAll('[data-reminder-value]').forEach(field => {
+            field.textContent = button.dataset[field.dataset.reminderValue] || '—';
+        });
         error.hidden = true;
         confirmation.textContent = '';
         dialog.showModal();
