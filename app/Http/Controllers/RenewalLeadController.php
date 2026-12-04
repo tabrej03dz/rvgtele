@@ -92,7 +92,6 @@ class RenewalLeadController extends Controller
             ? User::query()
                 ->where('company_id', $this->companyId($request))
                 ->where('is_active', true)
-                ->role(['employee', 'team_leader'])
                 ->orderBy('name')
                 ->get(['id', 'name'])
 
