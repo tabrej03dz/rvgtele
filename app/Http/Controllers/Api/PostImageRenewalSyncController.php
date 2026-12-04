@@ -155,7 +155,7 @@ class PostImageRenewalSyncController extends Controller
             'customer.gst_number' => $text,
             'customer.start_date' => $date,
             'customer.end_date' => $date,
-            'customer.customer_status' => ['present', 'nullable', 'in:0,1'],
+            'customer.customer_status' => ['present', 'nullable', 'in:0,1,new,inactive'],
 
             'packages' => ['present', 'array', 'list'],
             'packages.*' => ['required', 'array:'.implode(',', $packageKeys)],

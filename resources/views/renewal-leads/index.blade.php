@@ -62,7 +62,8 @@
                     <td class="px-4 py-3">
                         {{ match ((string) $lead->customer_status) {
                             '1' => 'Active',
-                            '0' => 'Inactive',
+                            '0', 'inactive' => 'Inactive',
+                            'new' => 'New',
                             default => '—',
                         } }}
                     </td>
