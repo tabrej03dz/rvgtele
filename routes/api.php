@@ -17,6 +17,8 @@ use App\Http\Controllers\Api\MobileApkController;
 use App\Http\Controllers\Api\GetMoreLeadsController;
 use App\Http\Controllers\EmployeePushController;
 
+
+
 Route::post('/login', [AuthController::class, 'login']);
 
 Route::post('active-inactive-customer-category', [\App\Http\Controllers\Api\ActiveInactiveCustomerCategoryController::class, 'activeInactiveCustomerCategory']);
@@ -34,28 +36,52 @@ Route::middleware('auth:sanctum')->group(function () {
 
 
 
-    Route::prefix('renewal-leads')
-        ->name('api.renewal-leads.')
-        ->controller(RenewalCallingController::class)
-        ->group(function () {
+    /*
+|--------------------------------------------------------------------------
+| Renewal Leads Calling APIs
+|--------------------------------------------------------------------------
+*/
 
+Route::prefix('renewal-leads')
+    ->name('api.renewal-leads.')
+    ->controller(RenewalCallingController::class)
+    ->group(function () {
+
+        // All assigned renewal leads
         Route::get('/', 'index')
             ->name('index');
 
-        Route::post('/{renewalLead}/call-status', 'callStatus')
+        // Get single active/inactive renewal lead
+        Route::get('/next', 'nextLead')
+            ->name('next');
+
+        // Save renewal call history
+        Route::post(
+            '/{renewalLead}/call-status',
+            'callStatus'
+        )
             ->whereNumber('renewalLead')
             ->name('call-status');
 
-        Route::get('/{renewalLead}/call-history', 'history')
+        // Get complete renewal call history
+        Route::get(
+            '/{renewalLead}/call-history',
+            'history'
+        )
             ->whereNumber('renewalLead')
             ->name('call-history');
 
+        // Play renewal call recording
         Route::get(
             '/{renewalLead}/recording/{history}',
             'recording'
         )
-            ->whereNumber(['renewalLead', 'history'])
+            ->whereNumber([
+                'renewalLead',
+                'history'
+            ])
             ->name('recording');
+
     });
 
 

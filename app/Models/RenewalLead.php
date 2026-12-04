@@ -71,11 +71,11 @@ class RenewalLead extends Model
         );
     }
 
-    public function callHistories(): HasMany
-    {
-        return $this->hasMany(
-            RenewalCallHistory::class,
-            'renewal_lead_id'
-        );
-    }
+public function callHistories(): HasMany
+{
+    return $this->hasMany(
+        RenewalCallHistory::class,
+        'renewal_lead_id'
+    );
+}
 }
