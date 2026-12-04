@@ -76,6 +76,8 @@
         ],
     ];
 
+    $overviewCards[] = ['key' => 'missed', 'label' => 'Missed Calls', 'status' => null, 'color' => 'red', 'icon' => 'phone-missed'];
+
     $overviewSections = [
         [
             'title' => "Today's Calling Overview",
@@ -515,6 +517,36 @@
 
     }
 
+
+    .calling-report { gap: 8px; }
+    .calling-report .cr-title { font-size: 20px; }
+    .calling-report .cr-panel-header { padding: 7px 12px; gap: 5px; }
+    .calling-report .cr-cards { grid-template-columns: repeat(5,minmax(0,1fr)); padding: 7px; gap: 7px; }
+    .calling-report .cr-card { padding: 8px 10px; border-radius: 7px; }
+    .calling-report .cr-card-number { font-size: 20px; margin-top: 1px; }
+    .calling-report .cr-card-icon { padding: 5px; }
+    .calling-report .cr-card-icon svg { width: 17px; height: 17px; }
+    .calling-report .cr-filters { grid-template-columns: repeat(6,minmax(0,1fr)); padding: 8px 12px; gap: 7px; }
+    .calling-report .cr-input { min-height: 30px; padding: 4px 7px; }
+    .calling-report .cr-actions { padding: 0 12px 8px; }
+    .calling-report .cr-table { min-width: 850px; font-size: 12px; }
+    .calling-report .cr-table th, .calling-report .cr-table td { padding: 6px 7px; }
+    .calling-report .cr-avatar { display: none; }
+    .calling-report .cr-detail { margin-top: 1px; }
+    .calling-report .cr-button { padding: 4px 7px; font-size: 11px; }
+    .calling-report .cr-row-actions { flex-wrap: wrap; }
+    .calling-report .cr-badge { padding: 2px 5px; }
+    .calling-report .cr-pagination { padding: 8px; }
+    #cr-history-dialog { width: min(960px, 94vw); max-height: 86vh; border: 1px solid #dce3ec; border-radius: 12px; padding: 0; color: #18233c; background: white; }
+    #cr-history-dialog::backdrop { background: #0f172a99; }
+    .cr-dialog-head { position: sticky; top: 0; background: white; border-bottom: 1px solid #e1e7ef; padding: 12px 16px; display:flex; justify-content:space-between; align-items:center; z-index:1; }
+    #cr-history-body { padding: 12px; }
+    .cr-history-entry { border:1px solid #e1e7ef; border-radius:8px; padding:10px; margin-bottom:8px; }
+    .cr-history-entry p { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .cr-history-entry audio { width: min(100%, 420px); height: 36px; display:block; margin-top:6px; }
+    @media(max-width:1000px){ .calling-report .cr-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } .calling-report .cr-cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+    @media(max-width:540px){ .calling-report .cr-filters,.calling-report .cr-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
 </style>
 
 <div class="calling-report">
@@ -593,6 +625,7 @@
                             ]
                         );
 
+                        if ($card['key'] === 'missed') { $params['call_type'] = 'missed'; }
                         if ($card['status'] !== null) {
 
                             $params['status'] = $card['status'];
@@ -1141,9 +1174,9 @@
 
                         <th>Lead / Customer</th>
 
-                        <th>Mobile</th>
 
-                        <th>Category</th>
+
+
 
                         <th>Employee</th>
 
@@ -1153,9 +1186,9 @@
 
                         <th>Call Date & Time</th>
 
-                        <th>Calls</th>
 
-                        <th>Duration</th>
+
+                        <th>Duration / Calls</th>
 
                         <th>Action</th>
 
@@ -1264,44 +1297,13 @@
 
                                         @endif
 
+                                        @if($mobile)
+                                            <a class="cr-mobile cr-detail" href="tel:{{ preg_replace('/[^0-9+]/', '', $mobile) }}">{{ $mobile }}</a>
+                                        @endif
+                                        <span class="cr-detail">{{ $categoryName }}</span>
                                     </div>
 
                                 </div>
-
-                            </td>
-
-
-                            {{-- Mobile --}}
-
-                            <td>
-
-                                @if($mobile)
-
-                                    <a href="tel:{{ preg_replace('/[^0-9+]/', '', $mobile) }}"
-                                        class="cr-mobile">
-
-                                        {{ $mobile }}
-
-                                    </a>
-
-                                @else
-
-                                    —
-
-                                @endif
-
-                            </td>
-
-
-                            {{-- Category --}}
-
-                            <td>
-
-                                <span class="cr-badge cr-gray">
-
-                                    {{ $categoryName }}
-
-                                </span>
 
                             </td>
 
@@ -1367,11 +1369,11 @@
 
                                 @endif
 
-                                @if($call->direction)
+                                @if($call->call_type || $call->direction)
 
                                     <span class="cr-detail">
 
-                                        {{ ucfirst($call->direction) }}
+                                        {{ ucfirst($call->call_type ?: $call->direction) }}
 
                                     </span>
 
@@ -1384,9 +1386,9 @@
 
                             <td>
 
-                                <span class="cr-badge cr-{{ $statusColors[$callStatus] ?? 'gray' }}">
+                                <span class="cr-badge cr-{{ $call->call_type === 'missed' ? 'red' : ($statusColors[$callStatus] ?? 'gray') }}">
 
-                                    {{ $statusLabel($callStatus) }}
+                                    {{ $call->call_type === 'missed' ? 'Missed Call' : $statusLabel($callStatus) }}
 
                                 </span>
 
@@ -1420,21 +1422,6 @@
                             </td>
 
 
-                            {{-- Total Lead Calls --}}
-
-                            <td>
-
-                                <span class="cr-badge cr-gray">
-
-                                    {{ number_format($callCount) }}
-
-                                    {{ $callCount === 1 ? 'Call' : 'Calls' }}
-
-                                </span>
-
-                            </td>
-
-
                             {{-- Current Call Duration --}}
 
                             <td>
@@ -1447,6 +1434,7 @@
                                     {{ $formatDuration($call->call_duration) }}
 
                                 </span>
+                                <span class="cr-detail">{{ $callCount }} calls</span>
 
                             </td>
 
@@ -1478,9 +1466,9 @@
 
                                     <button type="button"
                                         class="cr-button"
-                                        data-call-details="{{ $rowId }}"
-                                        aria-controls="{{ $rowId }}"
-                                        aria-expanded="false">
+                                        data-history-url="{{ route('calling-crm.history', ['history' => $call->id]) }}"
+                                        data-history-name="{{ $leadName }} · {{ $mobile }}"
+                                        aria-haspopup="dialog">
 
                                         <i data-lucide="history"
                                             class="cr-icon"></i>
@@ -1496,157 +1484,11 @@
                         </tr>
 
 
-                        {{-- Expanded Call Details --}}
-
-                        <tr id="{{ $rowId }}"
-                            hidden>
-
-                            <td colspan="11"
-                                style="background:#f8fafc; padding:16px;">
-
-                                <div style="display:grid; gap:12px;">
-
-                                    <strong>
-
-                                        Call Details
-
-                                    </strong>
-
-                                    <div style="display:flex; flex-wrap:wrap; gap:25px;">
-
-                                        <div>
-
-                                            <span class="cr-detail">
-
-                                                Call History ID
-
-                                            </span>
-
-                                            <strong>
-
-                                                {{ $call->id }}
-
-                                            </strong>
-
-                                        </div>
-
-                                        <div>
-
-                                            <span class="cr-detail">
-
-                                                Direction
-
-                                            </span>
-
-                                            <strong>
-
-                                                {{ $call->direction ? ucfirst($call->direction) : '—' }}
-
-                                            </strong>
-
-                                        </div>
-
-                                        <div>
-
-                                            <span class="cr-detail">
-
-                                                Call Type
-
-                                            </span>
-
-                                            <strong>
-
-                                                {{ $call->call_type ? ucfirst($call->call_type) : '—' }}
-
-                                            </strong>
-
-                                        </div>
-
-                                        <div>
-
-                                            <span class="cr-detail">
-
-                                                Duration
-
-                                            </span>
-
-                                            <strong>
-
-                                                {{ $formatDuration($call->call_duration) }}
-
-                                            </strong>
-
-                                        </div>
-
-                                        <div>
-
-                                            <span class="cr-detail">
-
-                                                Call Status
-
-                                            </span>
-
-                                            <strong>
-
-                                                {{ $statusLabel($callStatus) }}
-
-                                            </strong>
-
-                                        </div>
-
-                                    </div>
-
-                                    <div>
-
-                                        <span class="cr-detail">
-
-                                            Remarks
-
-                                        </span>
-
-                                        <p style="margin:5px 0; white-space:pre-wrap;">{{ $call->remarks ?: 'No remarks' }}</p>
-
-                                    </div>
-
-                                    @if($call->lead_id)
-
-                                        <div>
-
-                                            <a href="{{ route('calling-crm.index', ['lead_id' => $call->lead_id]) }}#calling-leads"
-                                                class="cr-button cr-primary">
-
-                                                View Complete Lead History
-
-                                            </a>
-
-                                        </div>
-
-                                    @elseif($mobile)
-
-                                        <div>
-
-                                            <a href="{{ route('calling-crm.index', ['search' => $mobile, 'without_lead' => 1]) }}#calling-leads"
-                                                class="cr-button cr-primary">
-
-                                                View Number History
-
-                                            </a>
-
-                                        </div>
-
-                                    @endif
-
-                                </div>
-
-                            </td>
-
-                        </tr>
-
                     @empty
 
                         <tr>
 
-                            <td colspan="11"
+                            <td colspan="8"
                                 class="cr-empty">
 
                                 No call history found.
@@ -1682,6 +1524,12 @@
     {{-- Existing Reminder Popup --}}
 
     @include('calling-crm.reminder-dialog')
+<dialog id="cr-history-dialog" aria-labelledby="cr-history-title">
+    <div class="cr-dialog-head"><div><strong id="cr-history-title">Complete Call History</strong><div id="cr-history-subtitle" class="cr-detail"></div></div><button type="button" class="cr-button" id="cr-history-close">Close ×</button></div>
+    <div id="cr-history-body" aria-live="polite"></div>
+    <div style="padding:0 12px 12px"><button type="button" class="cr-button" id="cr-history-more" hidden>Load older calls</button></div>
+</dialog>
+
 
 </div>
 
@@ -1734,31 +1582,59 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
-    document.querySelectorAll('[data-call-details]')
-        .forEach(function (button) {
-
-            button.addEventListener('click', function () {
-
-                const rowId = button.dataset.callDetails;
-
-                const row = document.getElementById(rowId);
-
-                if (!row) {
-
-                    return;
-                }
-
-                row.hidden = !row.hidden;
-
-                button.setAttribute(
-                    'aria-expanded',
-                    String(!row.hidden)
-                );
-
-            });
-
-        });
-
+    const dialog = document.getElementById('cr-history-dialog');
+    const historyBody = document.getElementById('cr-history-body');
+    const more = document.getElementById('cr-history-more');
+    let nextUrl = null, requestVersion = 0;
+    function line(parent, value, tag = 'p') {
+        const el = document.createElement(tag);
+        el.textContent = value;
+        parent.appendChild(el);
+        return el;
+    }
+    async function loadHistory(url, append = false) {
+        const version = ++requestVersion;
+        more.hidden = true;
+        if (!append) historyBody.replaceChildren();
+        const loading = line(historyBody, 'Loading call history…');
+        try {
+            const response = await fetch(url, {credentials:'same-origin', headers:{Accept:'application/json'}, cache:'no-store'});
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const data = await response.json();
+            if (version !== requestVersion) return;
+            loading.remove();
+            if (!append) line(historyBody, 'Total calls: ' + data.total, 'strong');
+            for (const call of data.data) {
+                const entry = document.createElement('article'); entry.className = 'cr-history-entry';
+                const status = call.type === 'missed' ? 'MISSED CALL' : (call.status || '—').replaceAll('_',' ').toUpperCase();
+                line(entry, status + ' · ' + (call.date || '—'), 'strong');
+                const sec = call.duration == null ? null : Math.max(0, Number(call.duration) || 0);
+                const duration = sec === null ? '—' : [Math.floor(sec/3600), Math.floor(sec%3600/60), sec%60].map(n => String(n).padStart(2,'0')).join(':');
+                line(entry, 'Employee: ' + call.employee + ' | Type: ' + (call.type || call.direction || 'CRM') + ' | Duration: ' + duration);
+                line(entry, 'Remarks: ' + (call.remarks || 'No remarks'));
+                if (call.recording_url) {
+                    const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'none'; audio.src = call.recording_url;
+                    audio.addEventListener('play', () => historyBody.querySelectorAll('audio').forEach(other => {if(other !== audio) other.pause();}));
+                    audio.addEventListener('error', () => {if(!entry.querySelector('.cr-audio-error')) line(entry,'Recording unavailable or unsupported by this browser.').className='cr-audio-error';});
+                    entry.appendChild(audio);
+                    const link = document.createElement('a'); link.href=call.recording_url; link.target='_blank'; link.rel='noopener'; link.textContent='Open recording'; entry.appendChild(link);
+                } else line(entry, 'No recording available');
+                historyBody.appendChild(entry);
+            }
+            nextUrl = data.next_page_url; more.hidden = !nextUrl;
+        } catch (error) {
+            if (version !== requestVersion) return;
+            loading.textContent = 'Could not load history. ' + error.message;
+            nextUrl = url; more.hidden = false;
+        }
+    }
+    document.querySelectorAll('[data-history-url]').forEach(button => button.addEventListener('click', () => {
+        document.getElementById('cr-history-subtitle').textContent = button.dataset.historyName;
+        dialog.showModal(); loadHistory(button.dataset.historyUrl);
+    }));
+    more.addEventListener('click', () => {if(nextUrl) loadHistory(nextUrl, true);});
+    document.getElementById('cr-history-close').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {requestVersion++; historyBody.querySelectorAll('audio').forEach(a => a.pause()); historyBody.replaceChildren(); nextUrl=null; more.hidden=true;});
 
     /*
     |--------------------------------------------------------------------------

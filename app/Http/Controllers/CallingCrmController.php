@@ -11,11 +11,12 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Facades\Excel;
 
 class CallingCrmController extends Controller
 {
-    private const DEFAULT_PER_PAGE = 100;
+    private const DEFAULT_PER_PAGE = 50;
 
     private const MAX_PER_PAGE = 500;
 
@@ -244,7 +245,7 @@ class CallingCrmController extends Controller
         );
 
         $todayCounts = $this->countCallsByStatus(
-            $todayQuery
+            clone $todayQuery
         );
 
         $overallCounts = $this->countCallsByStatus(
@@ -254,6 +255,8 @@ class CallingCrmController extends Controller
         $todayOverview = $this->overview($todayCounts);
 
         $overallOverview = $this->overview($overallCounts);
+        $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
+        $overallOverview['missed'] = $this->missedCalls(clone $baseQuery)->count();
 
         /*
         |--------------------------------------------------------------------------
@@ -398,10 +401,11 @@ class CallingCrmController extends Controller
 
         if (!empty($filters['call_type'])) {
 
-            $query->where(
-                'call_histories.call_type',
-                $filters['call_type']
-            );
+            if ($filters['call_type'] === 'missed') {
+                $this->missedCalls($query);
+            } else {
+                $query->where('call_histories.call_type', $filters['call_type']);
+            }
         }
 
         /*
@@ -621,6 +625,93 @@ class CallingCrmController extends Controller
     | Identify Dialed Calls
     |--------------------------------------------------------------------------
     */
+
+    private function missedCalls(Builder $query): Builder
+    {
+        return $query->where(function (Builder $q) {
+            $q->where('call_histories.call_type', 'missed')
+                ->orWhere('call_histories.call_status', 'missed');
+        });
+    }
+
+    private function visibleHistory(Request $request): Builder
+    {
+        abort_unless($request->user()->can('calling-crm.view'), 403);
+        $query = CallHistory::query();
+        if (!$request->user()->hasRole('super_admin')) {
+            $query->where('user_id', $request->user()->id);
+        }
+        return $query;
+    }
+
+    public function historyDetails(Request $request, int $history)
+    {
+        $scope = $this->visibleHistory($request);
+        $anchor = (clone $scope)->with(['lead' => fn ($q) => $q->withTrashed()])->findOrFail($history);
+        $number = $anchor->mobile ?: $anchor->lead?->mobile;
+        $digits = preg_replace('/[^0-9]/', '', (string) $number);
+        if (strlen($digits) === 12 && str_starts_with($digits, '91')) {
+            $digits = substr($digits, 2);
+        } elseif (strlen($digits) === 11 && str_starts_with($digits, '0')) {
+            $digits = substr($digits, 1);
+        }
+        $variants = strlen($digits) === 10
+            ? array_unique([$number, $digits, '91'.$digits, '+91'.$digits, '0'.$digits])
+            : array_filter([$number]);
+        $scope->where(function (Builder $q) use ($anchor, $variants) {
+            $q->where('id', $anchor->id);
+            if ($anchor->lead_id) {
+                $q->orWhere('lead_id', $anchor->lead_id);
+            }
+            if ($variants) {
+                $q->orWhere(function (Builder $numberQuery) use ($variants, $anchor) {
+                    if ($anchor->lead_id) {
+                        $numberQuery->whereNull('lead_id');
+                    }
+                    $numberQuery->where(function (Builder $match) use ($variants) {
+                        $match->whereIn('mobile', $variants)
+                            ->orWhereHas('lead', fn (Builder $lead) => $lead->withTrashed()->whereIn('mobile', $variants));
+                    });
+                });
+            }
+        });
+        $page = $scope->with('user:id,name')
+            ->orderByRaw('COALESCE(call_at, created_at) DESC')->orderByDesc('id')
+            ->paginate(50);
+        $page->through(fn (CallHistory $call) => [
+            'id' => $call->id,
+            'employee' => $call->user?->name ?? 'Unknown User',
+            'date' => ($call->call_at ?? $call->created_at)?->copy()->setTimezone('Asia/Kolkata')->format('d M Y, h:i:s A'),
+            'direction' => $call->direction,
+            'type' => $call->call_type,
+            'status' => $call->call_status,
+            'duration' => $call->call_duration,
+            'remarks' => $call->remarks,
+            'recording_url' => $call->recording ? route('calling-crm.recording', ['history' => $call->id]) : null,
+        ]);
+        return response()->json($page)->header('Cache-Control', 'private, no-store');
+    }
+
+    public function recording(Request $request, int $history)
+    {
+        $call = $this->visibleHistory($request)->findOrFail($history);
+        $path = (string) $call->recording;
+        abort_unless($path !== '' && !str_contains($path, '..') && !str_contains($path, "\\") && !str_contains($path, ':'), 404);
+        $path = ltrim($path, '/');
+        $disk = Storage::disk('public');
+        abort_unless($disk->exists($path), 404);
+        $mime = match (strtolower(pathinfo($path, PATHINFO_EXTENSION))) {
+            'mp3' => 'audio/mpeg', 'm4a' => 'audio/mp4', 'mp4' => 'video/mp4',
+            'wav' => 'audio/wav', 'ogg' => 'audio/ogg', 'webm' => 'audio/webm',
+            '3gp' => 'audio/3gpp', 'amr' => 'audio/amr', default => null,
+        };
+        abort_unless($mime !== null, 415);
+        return response()->file($disk->path($path), [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
 
     private function dialedCalls(
         Builder $query

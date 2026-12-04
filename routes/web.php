@@ -92,6 +92,22 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('calling-crm', [CallingCrmController::class, 'index'])->name('calling-crm.index');
 
+    // Complete Customer Call History
+    Route::get(
+        'calling-crm/history/{history}',
+        [CallingCrmController::class, 'historyDetails']
+    )
+        ->whereNumber('history')
+        ->name('calling-crm.history');
+
+    // Call Recording Audio Playback
+    Route::get(
+        'calling-crm/history/{history}/recording',
+        [CallingCrmController::class, 'recording']
+    )
+        ->whereNumber('history')
+        ->name('calling-crm.recording');
+
 
     Route::prefix('calling-crm/reminders')
         ->name('calling-crm.reminders.')
