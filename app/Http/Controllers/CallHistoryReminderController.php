@@ -71,11 +71,12 @@ class CallHistoryReminderController extends Controller
             ->orderBy('due_at')
             ->orderBy('id')
             ->limit(10)
-            ->get(['id', 'lead_id', 'lead_name', 'message']);
+            ->get(['id', 'lead_id', 'lead_name', 'message', 'due_at']);
 
         $leads = Lead::query()
             ->whereIn('id', $reminders->pluck('lead_id')->unique()->values())
-            ->get(['id', 'company_id', 'assigned_to'])
+            ->with(['leadCategory:id,name', 'assignedUser:id,name'])
+            ->get(['id', 'company_id', 'assigned_to', 'name', 'mobile', 'city', 'state', 'category_id', 'call_status'])
             ->keyBy('id');
 
         $isSuperAdmin = $user->hasRole('super_admin');
@@ -89,9 +90,22 @@ class CallHistoryReminderController extends Controller
         ) {
             $lead = $leads->get($reminder->lead_id);
             $leadUrl = null;
+            $details = null;
 
             if ($lead && ($isSuperAdmin || (int) $lead->assigned_to === (int) $user->id)) {
                 $sameCompany = (int) $lead->company_id === (int) $user->company_id;
+
+                if ($isSuperAdmin || $sameCompany) {
+                    $details = [
+                        'id' => $lead->id,
+                        'name' => $lead->name,
+                        'mobile' => $lead->mobile,
+                        'location' => implode(', ', array_filter([$lead->city, $lead->state])),
+                        'category' => $lead->leadCategory?->name,
+                        'employee' => $lead->assignedUser?->name,
+                        'call_status' => $lead->call_status,
+                    ];
+                }
 
                 $leadUrl = $canViewLeadDetails && $sameCompany
                     ? route('leads.show', ['lead' => $lead->id])
@@ -102,6 +116,9 @@ class CallHistoryReminderController extends Controller
                 'id' => $reminder->id,
                 'lead_name' => $reminder->lead_name,
                 'message' => $reminder->message,
+                'lead_details' => $details,
+                'due_at' => CarbonImmutable::parse($reminder->due_at, 'UTC')
+                    ->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') . ' IST',
                 'lead_url' => $leadUrl,
                 'dismiss_url' => route('calling-crm.reminders.dismiss', [
                     'reminder' => $reminder->id,
