@@ -108,42 +108,106 @@ class CallingActivityService
             }
         }
 
+        // $historyDemos = (clone $history)
+        //     ->whereRaw("$historyTime >= ?", [$workStart])
+        //     ->where('h.call_status', 'demo_sent')
+        //     ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'h.lead_id')
+        //     ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
+        //     ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.mobile) AS mobile");
+
         $historyDemos = (clone $history)
-            ->whereRaw("$historyTime >= ?", [$workStart])
             ->where('h.call_status', 'demo_sent')
             ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'h.lead_id')
             ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
             ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.mobile) AS mobile");
 
+        // $logDemos = (clone $logs)
+        //     ->whereRaw("$logTime >= ?", [$workStart])
+        //     ->whereRaw($demoDisposition)
+        //     ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
+        //     ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
+        //     ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile");
+
         $logDemos = (clone $logs)
-            ->whereRaw("$logTime >= ?", [$workStart])
             ->whereRaw($demoDisposition)
             ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
             ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
             ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile");
 
         $demos = DB::query()->fromSub($historyDemos->unionAll($logDemos), 'demos');
-        $latestDemo = (clone $demos)->max('activity_at');
+        $demos = DB::query()->fromSub(
+            $historyDemos->unionAll($logDemos),
+            'demos'
+        );
+
+        // Existing working session demo activity
+        $latestDemo = (clone $demos)
+            ->where('activity_at', '>=', $workStart)
+            ->max('activity_at');
+
         $lastDemo = $latestDemo === null
             ? $workStart
             : CarbonImmutable::parse($latestDemo, $now->timezone);
 
+        // Last 1 hour unique demo recipients
         $recipients = [];
 
-        if ($countDemos) {
-            foreach ($demos->where('activity_at', '>', $now->subHour())->cursor() as $demo) {
-                $mobile = preg_replace('/[^0-9]/', '', (string) $demo->mobile);
+        // Full day unique demo recipients
+        $dailyRecipients = [];
 
-                if (strlen($mobile) === 12 && str_starts_with($mobile, '91')) {
-                    $mobile = substr($mobile, 2);
-                } elseif (strlen($mobile) === 11 && str_starts_with($mobile, '0')) {
-                    $mobile = substr($mobile, 1);
-                }
+        $hourStart = $now->subHour();
 
-                if ($mobile !== '') {
-                    $recipients['mobile:'.$mobile] = true;
-                } elseif ($demo->lead_id !== null) {
-                    $recipients['lead:'.$demo->lead_id] = true;
+        foreach ((clone $demos)->cursor() as $demo) {
+
+            $mobile = preg_replace(
+                '/[^0-9]/',
+                '',
+                (string) $demo->mobile
+            );
+
+            if (
+                strlen($mobile) === 12
+                && str_starts_with($mobile, '91')
+            ) {
+                $mobile = substr($mobile, 2);
+
+            } elseif (
+                strlen($mobile) === 11
+                && str_starts_with($mobile, '0')
+            ) {
+                $mobile = substr($mobile, 1);
+            }
+
+            // Create unique recipient key
+            if ($mobile !== '') {
+
+                $key = 'mobile:' . $mobile;
+
+            } elseif ($demo->lead_id !== null) {
+
+                $key = 'lead:' . $demo->lead_id;
+
+            } else {
+
+                continue;
+            }
+
+            // Count full day demos
+            $dailyRecipients[$key] = true;
+
+            // Keep existing last 1 hour praise logic
+            if ($countDemos) {
+
+                $demoAt = CarbonImmutable::parse(
+                    $demo->activity_at,
+                    $now->timezone
+                );
+
+                if (
+                    $demoAt->greaterThan($hourStart)
+                    && $demoAt->greaterThanOrEqualTo($workStart)
+                ) {
+                    $recipients[$key] = true;
                 }
             }
         }
@@ -161,6 +225,8 @@ class CallingActivityService
                 && $lastCall->greaterThan($lastDemo)
                 && $now->getTimestamp() - $lastCall->getTimestamp() < 900,
             'demo_count' => count($recipients),
+
+            'daily_demo_count' => count($dailyRecipients),
         ];
     }
 
@@ -200,6 +266,17 @@ class CallingActivityService
         }
 
         $activity = $this->snapshot($userId, $state, $now, false);
+
+        // Stop queued demo reminder if daily target is completed
+        if (
+            $guard['lane'] === 'demo'
+            && $activity['daily_demo_count'] >= (int) config(
+                'call_idle_reminders.daily_demo_target',
+                30
+            )
+        ) {
+            return false;
+        }
 
         if ($guard['stage'] === 'call_15' && $activity['call_seconds'] >= 1800) {
             return false;

@@ -8,7 +8,8 @@ return [
     'openai_key' => env('OPENAI_API_KEY'),
     'lunch_start' => env('CALL_IDLE_LUNCH_START', '14:00'),
     'lunch_end' => env('CALL_IDLE_LUNCH_END', '14:45'),
-    'early_demo_minutes' => (int) env('CALLING_EARLY_DEMO_MINUTES', 20),
+    'early_demo_minutes' => (int) env('CALLING_EARLY_DEMO_MINUTES', 30),
+    'daily_demo_target' => (int) env('CALLING_DAILY_DEMO_TARGET', 30),
     'roles' => [
         'employee',
         'telecaller',

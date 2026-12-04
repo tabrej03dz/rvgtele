@@ -210,6 +210,27 @@ class SendCallIdleReminders extends Command
                             $snapshot['demo_count'],
                         ));
                     }
+
+                    if ($dryRun) {
+
+                        $dailyTarget = (int) config(
+                            'call_idle_reminders.daily_demo_target',
+                            30
+                        );
+
+                        $dailyCount = (int) $snapshot['daily_demo_count'];
+
+                        $this->line(sprintf(
+                            '#%d | %s | Today Demos: %d/%d | Demo Reminder: %s',
+                            $user->id,
+                            $user->name,
+                            $dailyCount,
+                            $dailyTarget,
+                            $dailyCount >= $dailyTarget
+                                ? 'DISABLED - Target Completed'
+                                : 'ENABLED'
+                        ));
+                    }
                     $due = $this->due($snapshot, $sent, $now);
 
                     foreach ($due as $lane => $stage) {
@@ -264,43 +285,118 @@ class SendCallIdleReminders extends Command
         return $failed ? self::FAILURE : self::SUCCESS;
     }
 
-    private function due(array $activity, array $sent, CarbonImmutable $now): array
+    private function due(
+        array $activity,
+        array $sent,
+        CarbonImmutable $now
+    ): array
     {
         $due = [];
 
-        $call = ($sent['call']['anchor'] ?? null) === $activity['call']->toDateTimeString()
+        /*
+        |--------------------------------------------------------------------------
+        | Calling Reminder
+        |--------------------------------------------------------------------------
+        */
+
+        $call = ($sent['call']['anchor'] ?? null)
+            === $activity['call']->toDateTimeString()
             ? $sent['call']
             : [];
 
         if ($activity['call_seconds'] >= 1800) {
-            if (!in_array($call['stage'] ?? null, ['call_30', 'call_repeat'], true)) {
+
+            if (!in_array(
+                $call['stage'] ?? null,
+                ['call_30', 'call_repeat'],
+                true
+            )) {
                 $due['call'] = 'call_30';
+
             } elseif ($this->elapsed($call, $now, 10)) {
+
                 $due['call'] = 'call_repeat';
             }
-        } elseif ($activity['call_seconds'] >= 900 && $call === []) {
+
+        } elseif (
+            $activity['call_seconds'] >= 900
+            && $call === []
+        ) {
+
             $due['call'] = 'call_15';
         }
 
-        $demo = ($sent['demo']['anchor'] ?? null) === $activity['demo']->toDateTimeString()
-            ? $sent['demo']
-            : [];
+        /*
+        |--------------------------------------------------------------------------
+        | Daily Demo Target
+        |--------------------------------------------------------------------------
+        */
 
-        if ($activity['demo_seconds'] >= 3000) {
-            if (!in_array($demo['stage'] ?? null, ['demo_50', 'demo_repeat'], true)) {
-                $due['demo'] = 'demo_50';
-            } elseif ($this->elapsed($demo, $now, 10)) {
-                $due['demo'] = 'demo_repeat';
+        $dailyDemoTarget = (int) config(
+            'call_idle_reminders.daily_demo_target',
+            30
+        );
+
+        $dailyDemoCount = (int) (
+            $activity['daily_demo_count'] ?? 0
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Demo Reminder
+        | Send only when daily target is not completed
+        |--------------------------------------------------------------------------
+        */
+
+        if ($dailyDemoCount < $dailyDemoTarget) {
+
+            $demo = ($sent['demo']['anchor'] ?? null)
+                === $activity['demo']->toDateTimeString()
+                ? $sent['demo']
+                : [];
+
+            if ($activity['demo_seconds'] >= 3000) {
+
+                if (!in_array(
+                    $demo['stage'] ?? null,
+                    ['demo_50', 'demo_repeat'],
+                    true
+                )) {
+
+                    $due['demo'] = 'demo_50';
+
+                } elseif ($this->elapsed($demo, $now, 10)) {
+
+                    $due['demo'] = 'demo_repeat';
+                }
+
+            } elseif (
+                $demo === []
+                && $activity['calling_without_demo']
+                && $activity['demo_seconds'] >= 60 * config(
+                    'call_idle_reminders.early_demo_minutes'
+                )
+            ) {
+
+                $due['demo'] = 'demo_early';
             }
-        } elseif (
-            $demo === []
-            && $activity['calling_without_demo']
-            && $activity['demo_seconds'] >= 60 * config('call_idle_reminders.early_demo_minutes')
-        ) {
-            $due['demo'] = 'demo_early';
         }
 
-        if ($activity['demo_count'] >= 10 && $this->elapsed($sent['praise'] ?? [], $now, 60)) {
+        /*
+        |--------------------------------------------------------------------------
+        | Praise Notification
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $activity['demo_count'] >= 10
+            && $this->elapsed(
+                $sent['praise'] ?? [],
+                $now,
+                60
+            )
+        ) {
+
             $due['praise'] = 'praise';
         }
 
