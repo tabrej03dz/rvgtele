@@ -167,7 +167,7 @@ class PostImageRenewalSyncController extends Controller
             'packages.*.package_duration' => ['present', 'nullable', 'integer'],
             'packages.*.start_date' => ['required', 'date_format:Y-m-d'],
             'packages.*.expiry_date' => ['required', 'date_format:Y-m-d'],
-            'packages.*.package_status' => ['required', 'in:0,1'],
+            'packages.*.package_status' => ['present', 'nullable', 'in:0,1'],
             'packages.*.selling_price' => $text,
             'packages.*.invoice_url' => $text,
             'packages.*.source_created_at' => $timestamp,

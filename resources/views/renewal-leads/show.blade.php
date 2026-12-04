@@ -85,7 +85,11 @@
                     <td class="px-4 py-3">{{ $package->expiry_date->format('d M Y') }}</td>
                     <td class="px-4 py-3">{{ $package->selling_price ?? '—' }}</td>
                     <td class="px-4 py-3">
-                        {{ (string) $package->package_status === '1' ? 'Active (1)' : 'Inactive (0)' }}
+                        {{ match ((string) $package->package_status) {
+                            '1' => 'Active (1)',
+                            '0' => 'Inactive (0)',
+                            default => 'Unknown',
+                        } }}
                     </td>
                     <td class="px-4 py-3 font-medium">{{ $validity }}</td>
                     <td class="px-4 py-3">
