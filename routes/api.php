@@ -52,8 +52,8 @@ Route::prefix('renewal-leads')
             ->name('index');
 
         // Get single active/inactive renewal lead
-        Route::get('/next', 'nextLead')
-            ->name('next');
+    Route::get('/next', 'nextLead')
+        ->name('next');
 
         // Save renewal call history
         Route::post(

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\RenewalLead;
 use App\Models\RenewalCallHistory;
 use Illuminate\Http\Request;
+
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -17,34 +18,79 @@ class RenewalCallingController extends Controller
 {
 
 
-    public function nextLead(Request $request)
-    {
-        $user = $request->user();
+public function nextLead(Request $request)
+{
+    $user = $request->user();
 
-        $validated = $request->validate([
-            'status' => [
-                'required',
-                'string',
-                'in:active,inactive',
-            ],
-        ]);
+    /*
+    |--------------------------------------------------------------------------
+    | Validate Status
+    |--------------------------------------------------------------------------
+    */
 
-        $status = $validated['status'];
+    $validated = $request->validate([
+        'status' => [
+            'required',
+            'string',
+            'in:active,inactive',
+        ],
+    ]);
 
-        $today = now('Asia/Kolkata')->toDateString();
+    $status = $validated['status'];
 
-        $dayStart = now('Asia/Kolkata')
-            ->startOfDay()
-            ->setTimezone(config('app.timezone'));
+    abort_if(
+        !$user->company_id,
+        403,
+        'Employee company is not configured.'
+    );
 
-        $dayEnd = now('Asia/Kolkata')
-            ->startOfDay()
-            ->addDay()
-            ->setTimezone(config('app.timezone'));
+    /*
+    |--------------------------------------------------------------------------
+    | Today Date and Time
+    |--------------------------------------------------------------------------
+    */
+
+    $now = now('Asia/Kolkata');
+
+    $today = $now->toDateString();
+
+    $dayStart = $now->copy()
+        ->startOfDay()
+        ->setTimezone(config('app.timezone'));
+
+    $dayEnd = $now->copy()
+        ->startOfDay()
+        ->addDay()
+        ->setTimezone(config('app.timezone'));
+
+    /*
+    |--------------------------------------------------------------------------
+    | Get Lead and Auto Assign
+    |--------------------------------------------------------------------------
+    */
+
+    $result = DB::transaction(function () use (
+        $user,
+        $status,
+        $today,
+        $dayStart,
+        $dayEnd
+    ) {
 
         /*
         |--------------------------------------------------------------------------
-        | Employee Assigned Renewal Leads
+        | Prevent simultaneous requests from the same employee
+        |--------------------------------------------------------------------------
+        */
+
+        DB::table('users')
+            ->where('id', $user->id)
+            ->lockForUpdate()
+            ->first();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Base Renewal Lead Query
         |--------------------------------------------------------------------------
         */
 
@@ -52,18 +98,19 @@ class RenewalCallingController extends Controller
 
             ->where('company_id', $user->company_id)
 
-            ->where('assigned_to', $user->id)
-
             ->whereNull('source_archived_at')
 
             ->whereDoesntHave(
                 'callHistories',
-                function ($history) use ($user, $dayStart, $dayEnd) {
+                function ($history) use (
+                    $dayStart,
+                    $dayEnd
+                ) {
 
                     $history
-                        ->where('user_id', $user->id)
                         ->where('call_at', '>=', $dayStart)
                         ->where('call_at', '<', $dayEnd);
+
                 }
             );
 
@@ -87,41 +134,13 @@ class RenewalCallingController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Load Customer Packages
+        | First Check Employee's Already Assigned Lead
         |--------------------------------------------------------------------------
         */
 
-        $query->with([
-            'packages' => function ($packages) use ($status, $today) {
+        $lead = (clone $query)
 
-                $packages
-                    ->whereNull('source_removed_at')
-                    ->whereNull('source_package_deleted_at');
-
-                // Active customer: only active packages
-                if ($status === 'active') {
-
-                    $packages
-                        ->where('package_status', '1')
-                        ->whereDate('start_date', '<=', $today)
-                        ->whereDate('expiry_date', '>=', $today);
-                }
-
-                // Inactive customer: all available packages
-
-                $packages
-                    ->orderByDesc('expiry_date')
-                    ->orderByDesc('id');
-            },
-        ]);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Get One Renewal Lead
-        |--------------------------------------------------------------------------
-        */
-
-        $lead = $query
+            ->where('assigned_to', $user->id)
 
             ->orderByRaw(
                 'CASE WHEN last_called_at IS NULL THEN 0 ELSE 1 END'
@@ -131,181 +150,340 @@ class RenewalCallingController extends Controller
 
             ->orderBy('id')
 
+            ->lockForUpdate()
+
             ->first();
+
+        $newlyAssigned = false;
 
         /*
         |--------------------------------------------------------------------------
-        | No Lead Available
+        | If No Assigned Lead, Get an Unassigned Lead
         |--------------------------------------------------------------------------
         */
 
         if (!$lead) {
 
-            return response()->json([
+            $lead = (clone $query)
 
-                'success' => true,
+                ->whereNull('assigned_to')
 
-                'has_lead' => false,
+                ->orderByRaw(
+                    'CASE WHEN last_called_at IS NULL THEN 0 ELSE 1 END'
+                )
 
-                'status' => $status,
+                ->orderBy('last_called_at')
 
-                'message' => 'No more '.$status.' renewal leads available.',
+                ->orderBy('id')
 
-                'data' => null,
+                ->lockForUpdate()
 
-            ], 200);
+                ->first();
+
+            /*
+            |--------------------------------------------------------------------------
+            | Auto Assign Lead to Current Employee
+            |--------------------------------------------------------------------------
+            */
+
+            if ($lead) {
+
+                $lead->update([
+
+                    'assigned_to' => $user->id,
+
+                    'assigned_by' => $user->id,
+
+                    'assigned_at' => now(),
+
+                ]);
+
+                $newlyAssigned = true;
+            }
         }
 
         /*
         |--------------------------------------------------------------------------
-        | Format Packages
+        | No Renewal Lead Available
         |--------------------------------------------------------------------------
         */
 
-        $packages = $lead->packages->map(
-            function ($package) use ($today) {
+        if (!$lead) {
 
-                $startDate = $package->start_date
-                    ?->toDateString();
-
-                $expiryDate = $package->expiry_date
-                    ?->toDateString();
-
-                $packageStatus = match (true) {
-
-                    $expiryDate !== null
-                        && $expiryDate < $today
-                            => 'expired',
-
-                    (string) $package->package_status !== '1'
-                            => 'inactive',
-
-                    $startDate !== null
-                        && $startDate > $today
-                            => 'upcoming',
-
-                    default => 'active',
-                };
-
-                return [
-
-                    'id' => $package->id,
-
-                    'postimage_package_id' =>
-                        $package->postimage_package_id,
-
-                    'package_name' =>
-                        $package->package_name,
-
-                    'package_description' =>
-                        $package->package_description,
-
-                    'package_price' =>
-                        $package->package_price,
-
-                    'selling_price' =>
-                        $package->selling_price,
-
-                    'package_duration' =>
-                        $package->package_duration,
-
-                    'start_date' => $startDate,
-
-                    'expiry_date' => $expiryDate,
-
-                    'package_status' => $packageStatus,
-
-                    'source_package_status' =>
-                        $package->package_status,
-
-                    'is_active' =>
-                        $packageStatus === 'active',
-
-                    'invoice_url' =>
-                        $package->invoice_url,
-
-                ];
-            }
-        )->values();
+            return [
+                'lead' => null,
+                'newly_assigned' => false,
+            ];
+        }
 
         /*
         |--------------------------------------------------------------------------
-        | API Response
+        | Load Customer Packages
         |--------------------------------------------------------------------------
         */
+
+        $lead->load([
+
+            'packages' => function ($packages) use (
+                $status,
+                $today
+            ) {
+
+                $packages
+
+                    ->whereNull('source_removed_at')
+
+                    ->whereNull('source_package_deleted_at');
+
+                /*
+                |--------------------------------------------------------------------------
+                | Active Customer: Only Active Packages
+                |--------------------------------------------------------------------------
+                */
+
+                if ($status === 'active') {
+
+                    $packages
+
+                        ->where('package_status', '1')
+
+                        ->whereDate(
+                            'start_date',
+                            '<=',
+                            $today
+                        )
+
+                        ->whereDate(
+                            'expiry_date',
+                            '>=',
+                            $today
+                        );
+                }
+
+                /*
+                |--------------------------------------------------------------------------
+                | Inactive Customer: All Available Packages
+                |--------------------------------------------------------------------------
+                */
+
+                $packages
+
+                    ->orderByDesc('expiry_date')
+
+                    ->orderByDesc('id');
+            },
+
+        ]);
+
+        return [
+
+            'lead' => $lead,
+
+            'newly_assigned' => $newlyAssigned,
+
+        ];
+
+    }, 5);
+
+    $lead = $result['lead'];
+
+    $newlyAssigned = $result['newly_assigned'];
+
+    /*
+    |--------------------------------------------------------------------------
+    | No Lead Available Response
+    |--------------------------------------------------------------------------
+    */
+
+    if (!$lead) {
 
         return response()->json([
 
             'success' => true,
 
-            'has_lead' => true,
+            'has_lead' => false,
+
+            'newly_assigned' => false,
 
             'status' => $status,
 
-            'message' => 'Renewal lead fetched successfully.',
+            'message' =>
+                'No more '.$status.' renewal leads available.',
 
-            'data' => [
-
-                'id' => $lead->id,
-
-                'renewal_lead_id' => $lead->id,
-
-                'lead_type' => 'renewal',
-
-                'postimage_user_id' =>
-                    $lead->postimage_user_id,
-
-                'name' => $lead->name,
-
-                'business_name' =>
-                    $lead->business_name,
-
-                'mobile' => $lead->phone,
-
-                'phone1' => $lead->phone1,
-
-                'change_number' =>
-                    $lead->change_number,
-
-                'email' => $lead->email,
-
-                'city' => $lead->city,
-
-                'state' => $lead->state,
-
-                'country' => $lead->country,
-
-                'address' => $lead->address,
-
-                'customer_status' => $status,
-
-                'source_customer_status' =>
-                    $lead->customer_status,
-
-                'call_status' =>
-                    $lead->call_status,
-
-                'assigned_to' =>
-                    $lead->assigned_to,
-
-                'last_called_at' =>
-                    $lead->last_called_at,
-
-                'total_packages' =>
-                    $packages->count(),
-
-                'active_packages' =>
-                    $packages->where('is_active', true)->count(),
-
-                'packages' => $packages,
-
-            ],
+            'data' => null,
 
         ], 200)->header(
             'Cache-Control',
             'private, no-store'
         );
     }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Format Packages
+    |--------------------------------------------------------------------------
+    */
+
+    $packages = $lead->packages->map(
+        function ($package) use ($today) {
+
+            $startDate = $package->start_date
+                ?->toDateString();
+
+            $expiryDate = $package->expiry_date
+                ?->toDateString();
+
+            $packageStatus = match (true) {
+
+                $expiryDate !== null
+                    && $expiryDate < $today
+                        => 'expired',
+
+                (string) $package->package_status !== '1'
+                        => 'inactive',
+
+                $startDate !== null
+                    && $startDate > $today
+                        => 'upcoming',
+
+                $startDate === null
+                    || $expiryDate === null
+                        => 'unknown',
+
+                default => 'active',
+            };
+
+            return [
+
+                'id' => $package->id,
+
+                'postimage_package_id' =>
+                    $package->postimage_package_id,
+
+                'package_name' =>
+                    $package->package_name,
+
+                'package_description' =>
+                    $package->package_description,
+
+                'package_price' =>
+                    $package->package_price,
+
+                'selling_price' =>
+                    $package->selling_price,
+
+                'package_duration' =>
+                    $package->package_duration,
+
+                'start_date' => $startDate,
+
+                'expiry_date' => $expiryDate,
+
+                'package_status' => $packageStatus,
+
+                'source_package_status' =>
+                    $package->package_status,
+
+                'is_active' =>
+                    $packageStatus === 'active',
+
+                'invoice_url' =>
+                    $package->invoice_url,
+
+            ];
+        }
+    )->values();
+
+    /*
+    |--------------------------------------------------------------------------
+    | Final API Response
+    |--------------------------------------------------------------------------
+    */
+
+    return response()->json([
+
+        'success' => true,
+
+        'has_lead' => true,
+
+        'newly_assigned' => $newlyAssigned,
+
+        'status' => $status,
+
+        'message' => $newlyAssigned
+
+            ? 'Renewal lead assigned successfully.'
+
+            : 'Assigned renewal lead fetched successfully.',
+
+        'data' => [
+
+            'id' => $lead->id,
+
+            'renewal_lead_id' => $lead->id,
+
+            'lead_type' => 'renewal',
+
+            'postimage_user_id' =>
+                $lead->postimage_user_id,
+
+            'name' => $lead->name,
+
+            'business_name' =>
+                $lead->business_name,
+
+            'mobile' => $lead->phone,
+
+            'phone1' => $lead->phone1,
+
+            'change_number' =>
+                $lead->change_number,
+
+            'email' => $lead->email,
+
+            'city' => $lead->city,
+
+            'state' => $lead->state,
+
+            'country' => $lead->country,
+
+            'address' => $lead->address,
+
+            'customer_status' => $status,
+
+            'source_customer_status' =>
+                $lead->customer_status,
+
+            'call_status' =>
+                $lead->call_status,
+
+            'assigned_to' =>
+                $lead->assigned_to,
+
+            'assigned_by' =>
+                $lead->assigned_by,
+
+            'assigned_at' =>
+                $lead->assigned_at,
+
+            'last_called_at' =>
+                $lead->last_called_at,
+
+            'total_packages' =>
+                $packages->count(),
+
+            'active_packages' =>
+                $packages->where('is_active', true)->count(),
+
+            'packages' => $packages,
+
+        ],
+
+    ], 200)->header(
+        'Cache-Control',
+        'private, no-store'
+    );
+}
 
     public function index(Request $request)
     {
