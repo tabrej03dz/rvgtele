@@ -119,18 +119,19 @@ class CallingCrmController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $inactiveCallers = $isSuperAdmin
+        $inactiveCallers = $canFilterEmployees
             ? $this->inactiveCallers(
                 $selectedUserId !== null
                     ? (int) $selectedUserId
                     : null,
-                $storageTimezone
+                $storageTimezone,
+                $visibleUserIds
             )
             : [];
 
         if ($request->boolean('activity_only')) {
 
-            abort_unless($isSuperAdmin, 403);
+            abort_unless($canFilterEmployees, 403);
 
             return response()->json(
                 ['users' => $inactiveCallers],
@@ -932,7 +933,8 @@ class CallingCrmController extends Controller
 
     private function inactiveCallers(
         ?int $selectedUserId,
-        string $storageTimezone
+        string $storageTimezone,
+        ?array $visibleUserIds = null
     ): array {
 
         $now = CarbonImmutable::now(
@@ -957,6 +959,11 @@ class CallingCrmController extends Controller
             ->where('users.is_active', 1)
             ->whereIn('id', $assignedUserIds)
             ->whereNotIn('id', $recentCallerIds)
+            ->when(
+                $visibleUserIds !== null,
+                fn (Builder $query) => $query
+                    ->whereIn('users.id', $visibleUserIds)
+            )
 
             ->when(
                 $selectedUserId !== null,
