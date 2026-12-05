@@ -40,6 +40,7 @@ use App\Http\Controllers\EmployeePushController;
 use App\Http\Controllers\CallHistoryReminderController;
 use App\Http\Controllers\RenewalLeadController;
 use App\Http\Controllers\RenewalCallHistoryController;
+use App\Http\Controllers\Api\RenewalCallReminderController;
 
 
 Route::view('/', 'welcome')->name('home');
@@ -82,6 +83,40 @@ Route::middleware(['auth'])->group(function () {
                 ->whereNumber('history')
                 ->name('recording');
         });
+
+
+        /*
+|--------------------------------------------------------------------------
+| Renewal Web Call Reminders
+|--------------------------------------------------------------------------
+*/
+
+Route::prefix('renewal-web-reminders')
+    ->name('renewal-web-reminders.')
+    ->middleware('permission:leads.view')
+    ->controller(RenewalCallReminderController::class)
+    ->group(function () {
+
+        // Get due renewal reminders
+        Route::get('/due', 'due')
+            ->name('due');
+
+        // Dismiss renewal reminder
+        Route::post('/{reminder}/dismiss', 'dismiss')
+            ->whereNumber('reminder')
+            ->name('dismiss');
+
+        // Set renewal reminder from web
+        Route::post('/lead/{renewalLead}', 'store')
+            ->whereNumber('renewalLead')
+            ->name('store');
+
+        // Get renewal reminder history
+        Route::get('/lead/{renewalLead}', 'index')
+            ->whereNumber('renewalLead')
+            ->name('index');
+
+    });
 
 
     Route::prefix('renewal-leads')
