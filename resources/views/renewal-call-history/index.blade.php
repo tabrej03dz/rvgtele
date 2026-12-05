@@ -1,1841 +1,944 @@
 @extends('layouts.crm')
-
 @section('title', 'Renewal Call History')
-
 @section('content')
+    @php
+        $labels = [
+            'not_answer' => 'Not Answered',
+            'no_answer' => 'Not Answered',
+            'not_answered' => 'Not Answered',
+            'intrested' => 'Interested',
+            'missed' => 'Missed Call',
+        ];
+        $label = fn ($s) => $labels[$s ?? ''] ?? ($s ? ucwords(str_replace('_',' ',$s)) : '—');
+        $color = fn ($s) => in_array($s,['demo_sent','interested','intrested','answered','completed','converted']) ? 'green' : (in_array($s,['missed','not_interested','rejected']) ? 'red' : (in_array($s,['not_answered','not_answer','no_answer','busy']) ? 'amber' : 'gray'));
+        $duration = fn ($s) => $s === null ? '—' : sprintf('%02d:%02d:%02d',intdiv(max(0,(int)$s),3600),intdiv(max(0,(int)$s)%3600,60),max(0,(int)$s)%60);
+        $cards = [
+            'demo_sent' => 'Demo Sent',
+            'total' => 'Total Calling',
+            'interested' => 'Interested',
+            'not_answered' => 'Not Answered',
+            'not_interested' => 'Not Interested',
+            'missed' => 'Missed Calls',
+        ];
+        $ranges = [
+            'all' => 'All Time',
+            'today' => 'Today',
+            'yesterday' => 'Yesterday',
+            'last_7_days' => 'Last 7 Days',
+            'last_30_days' => 'Last 30 Days',
+            'custom' => 'Custom Date Range',
+        ];
+    @endphp
 
-@php
-
-    $statusLabels = [
-        'pending' => 'Pending',
-        'answered' => 'Answered',
-        'completed' => 'Completed',
-        'interested' => 'Interested',
-        'intrested' => 'Interested',
-        'demo_sent' => 'Demo Sent',
-        'not_interested' => 'Not Interested',
-        'not_answered' => 'Not Answered',
-        'not_answer' => 'Not Answered',
-        'no_answer' => 'Not Answered',
-        'busy' => 'Busy',
-        'missed' => 'Missed Call',
-        'rejected' => 'Rejected',
-        'converted' => 'Converted',
-        'follow_up' => 'Follow Up',
-    ];
-
-    $statusColors = [
-        'pending' => 'gray',
-        'answered' => 'green',
-        'completed' => 'green',
-        'interested' => 'green',
-        'intrested' => 'green',
-        'demo_sent' => 'green',
-        'converted' => 'green',
-        'not_interested' => 'red',
-        'rejected' => 'red',
-        'missed' => 'red',
-        'not_answered' => 'amber',
-        'not_answer' => 'amber',
-        'no_answer' => 'amber',
-        'busy' => 'amber',
-        'follow_up' => 'blue',
-    ];
-
-    $statusLabel = fn ($value) =>
-        $statusLabels[$value]
-        ?? ($value
-            ? ucwords(str_replace('_', ' ', $value))
-            : '—');
-
-    $overviewCards = [
-        [
-            'key' => 'demo_sent',
-            'label' => 'Demo Sent',
-            'color' => 'green',
-            'icon' => 'send',
-        ],
-        [
-            'key' => 'total',
-            'label' => 'Total Calling',
-            'color' => 'blue',
-            'icon' => 'phone',
-        ],
-        [
-            'key' => 'interested',
-            'label' => 'Interested',
-            'color' => 'green',
-            'icon' => 'thumbs-up',
-        ],
-        [
-            'key' => 'not_answered',
-            'label' => 'Not Answered',
-            'color' => 'amber',
-            'icon' => 'phone-missed',
-        ],
-        [
-            'key' => 'not_interested',
-            'label' => 'Not Interested',
-            'color' => 'red',
-            'icon' => 'ban',
-        ],
-        [
-            'key' => 'missed',
-            'label' => 'Missed Calls',
-            'color' => 'red',
-            'icon' => 'phone-missed',
-        ],
-    ];
-
-    $overviewSections = [
-        [
-            'title' => "Today's Calling Overview",
-            'range' => 'today',
-            'counts' => $todayOverview,
-        ],
-        [
-            'title' => 'Overall Calling Overview',
-            'range' => 'all',
-            'counts' => $overallOverview,
-        ],
-    ];
-
-    $dateRanges = [
-        'all' => 'All Time',
-        'today' => 'Today',
-        'yesterday' => 'Yesterday',
-        'last_7_days' => 'Last 7 Days',
-        'last_30_days' => 'Last 30 Days',
-        'custom' => 'Custom Date Range',
-    ];
-
-    $formatDuration = function ($value) {
-
-        if ($value === null) {
-            return '—';
+    <style>
+        .rch {
+            display: grid;
+            gap: 10px;
+            color: #1e293b;
+            font-size: 13px;
         }
 
-        $seconds = max(0, (int) $value);
-
-        return sprintf(
-            '%02d:%02d:%02d',
-            intdiv($seconds, 3600),
-            intdiv($seconds % 3600, 60),
-            $seconds % 60
-        );
-    };
-
-@endphp
-
-<style>
-
-    .rch-page {
-        display: grid;
-        gap: 10px;
-        font-size: 13px;
-        color: #1e293b;
-    }
-
-    .rch-panel {
-        background: #fff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        overflow: hidden;
-    }
-
-    .rch-header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        flex-wrap: wrap;
-    }
-
-    .rch-title {
-        font-size: 21px;
-        font-weight: 750;
-        margin: 0;
-    }
-
-    .rch-muted {
-        color: #64748b;
-        font-size: 11px;
-    }
-
-    .rch-panel-title {
-        padding: 9px 12px;
-        border-bottom: 1px solid #e2e8f0;
-        font-weight: 700;
-        font-size: 14px;
-    }
-
-    .rch-cards {
-        display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: 8px;
-        padding: 8px;
-    }
-
-    .rch-card {
-        border: 1px solid #e2e8f0;
-        border-radius: 8px;
-        padding: 9px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px;
-        text-decoration: none;
-        color: inherit;
-    }
-
-    .rch-card:hover {
-        border-color: #6366f1;
-        background: #f8fafc;
-    }
-
-    .rch-count {
-        display: block;
-        font-size: 22px;
-        font-weight: 750;
-    }
-
-    .rch-badge {
-        display: inline-flex;
-        align-items: center;
-        font-size: 11px;
-        padding: 3px 7px;
-        border-radius: 5px;
-        font-weight: 600;
-        white-space: nowrap;
-    }
-
-    .rch-green {
-        color: #15803d;
-        background: #dcfce7;
-    }
-
-    .rch-red {
-        color: #b91c1c;
-        background: #fee2e2;
-    }
-
-    .rch-amber {
-        color: #92400e;
-        background: #fef3c7;
-    }
-
-    .rch-blue {
-        color: #1d4ed8;
-        background: #dbeafe;
-    }
-
-    .rch-gray {
-        color: #475569;
-        background: #f1f5f9;
-    }
-
-    .rch-icon-box {
-        padding: 7px;
-        border-radius: 7px;
-    }
-
-    .rch-icon-box svg {
-        width: 18px;
-        height: 18px;
-    }
-
-    .rch-filters {
-        display: grid;
-        grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: 8px;
-        padding: 10px 12px;
-    }
-
-    .rch-field {
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-        min-width: 0;
-    }
-
-    .rch-field label {
-        font-size: 11px;
-        font-weight: 650;
-        color: #475569;
-    }
-
-    .rch-input {
-        width: 100%;
-        min-height: 32px;
-        padding: 5px 7px;
-        font-size: 12px;
-        border: 1px solid #cbd5e1;
-        border-radius: 6px;
-        background: #fff;
-    }
-
-    .rch-actions {
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 7px;
-        padding: 0 12px 10px;
-    }
-
-    .rch-button {
-        display: inline-flex;
-        justify-content: center;
-        align-items: center;
-        gap: 5px;
-        padding: 6px 9px;
-        border-radius: 6px;
-        border: 1px solid #cbd5e1;
-        background: #fff;
-        color: #334155;
-        font-size: 11px;
-        font-weight: 650;
-        cursor: pointer;
-        text-decoration: none;
-        white-space: nowrap;
-    }
-
-    .rch-button:hover {
-        background: #f1f5f9;
-    }
-
-    .rch-primary {
-        background: #4f46e5;
-        color: white;
-        border-color: #4f46e5;
-    }
-
-    .rch-primary:hover {
-        background: #4338ca;
-    }
-
-    .rch-scroll {
-        width: 100%;
-        overflow-x: auto;
-    }
-
-    .rch-table {
-        width: 100%;
-        min-width: 1150px;
-        border-collapse: collapse;
-        text-align: left;
-        font-size: 12px;
-    }
-
-    .rch-table th {
-        background: #f8fafc;
-        padding: 9px 8px;
-        font-size: 11px;
-        font-weight: 700;
-        white-space: nowrap;
-        color: #475569;
-        text-transform: uppercase;
-    }
-
-    .rch-table td {
-        padding: 8px;
-        border-bottom: 1px solid #edf1f5;
-        vertical-align: middle;
-    }
-
-    .rch-table tbody tr:hover {
-        background: #f8fafc;
-    }
-
-    .rch-name {
-        font-weight: 700;
-        color: #1e293b;
-    }
-
-    .rch-package-list {
-        max-height: 170px;
-        min-width: 235px;
-        max-width: 310px;
-        overflow-y: auto;
-        padding-right: 5px;
-    }
-
-    .rch-package {
-        border: 1px solid #e2e8f0;
-        background: #fff;
-        border-radius: 6px;
-        padding: 7px;
-        margin-bottom: 5px;
-    }
-
-    .rch-package-name {
-        font-size: 11px;
-        font-weight: 700;
-        white-space: normal;
-        overflow-wrap: anywhere;
-    }
-
-    .rch-package-dates {
-        font-size: 10px;
-        color: #64748b;
-        margin-top: 3px;
-    }
-
-    .rch-package-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 5px;
-    }
-
-    .rch-history-row td {
-        background: #f1f5f9;
-        padding: 12px;
-    }
-
-    .rch-history-content {
-        display: grid;
-        grid-template-columns: repeat(
-            auto-fit,
-            minmax(260px, 1fr)
-        );
-        gap: 8px;
-    }
-
-    .rch-history-item {
-        border: 1px solid #e2e8f0;
-        background: white;
-        border-radius: 8px;
-        padding: 10px;
-        white-space: normal;
-        overflow-wrap: anywhere;
-    }
-
-    .rch-history-item audio {
-        width: 100%;
-        max-width: 340px;
-        height: 35px;
-        margin-top: 7px;
-    }
-
-    .rch-pagination {
-        padding: 10px;
-    }
-
-    .rch-page [hidden] {
-        display: none !important;
-    }
-
-    @media(max-width: 1100px) {
-
-        .rch-cards,
-        .rch-filters {
-            grid-template-columns: repeat(3, minmax(0, 1fr));
+        .rch * {
+            box-sizing: border-box;
         }
-    }
 
-    @media(max-width: 600px) {
-
-        .rch-cards,
-        .rch-filters {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+        .rch [hidden] {
+            display: none!important;
         }
-    }
 
-</style>
+        .rch-panel {
+            border: 1px solid #e2e8f0;
+            border-radius: 10px;
+            background: white;
+            overflow: hidden;
+        }
 
-<div class="rch-page">
+        .rch-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex-wrap: wrap;
+            padding: 9px 12px;
+        }
 
-    {{-- Page Header --}}
+        .rch-title {
+            font-size: 21px;
+            font-weight: 750;
+        }
 
-    <div class="rch-header">
+        .rch-muted {
+            font-size: 11px;
+            color: #64748b;
+        }
 
-        <div>
+        .rch-cards,.rch-filters {
+            display: grid;
+            grid-template-columns: repeat(6,minmax(0,1fr));
+            gap: 8px;
+            padding: 8px 12px;
+        }
 
-            <h1 class="rch-title">
-                Renewal Call History
-            </h1>
+        .rch-card {
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 9px;
+            text-decoration: none;
+            color: inherit;
+        }
 
-            <div class="rch-muted">
-                Renewal customer calls and package details.
+        .rch-card:hover {
+            border-color: #6366f1;
+        }
+
+        .rch-count {
+            display: block;
+            font-size: 22px;
+            font-weight: 750;
+        }
+
+        .rch-field {
+            display: grid;
+            gap: 4px;
+            min-width: 0;
+        }
+
+        .rch-field label {
+            font-size: 11px;
+            font-weight: 650;
+        }
+
+        .rch-input {
+            width: 100%;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 6px;
+            font-size: 12px;
+            background: white;
+        }
+
+        .rch-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            padding: 6px 9px;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 650;
+            background: white;
+            color: #334155;
+            cursor: pointer;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+
+        .rch-primary {
+            background: #4f46e5;
+            color: white;
+            border-color: #4f46e5;
+        }
+
+        .rch-btn:disabled {
+            opacity: .5;
+            cursor: wait;
+        }
+
+        .rch-scroll {
+            overflow-x: auto;
+        }
+
+        .rch-table {
+            width: 100%;
+            min-width: 1050px;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 12px;
+        }
+
+        .rch-table th {
+            background: #f8fafc;
+            text-transform: uppercase;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        .rch-table td,.rch-table th {
+            padding: 8px;
+            border-bottom: 1px solid #edf1f5;
+            vertical-align: middle;
+        }
+
+        .rch-badge {
+            display: inline-flex;
+            padding: 3px 7px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 650;
+            white-space: nowrap;
+        }
+
+        .rch-green {
+            background: #dcfce7;
+            color: #15803d;
+        }
+
+        .rch-red {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+
+        .rch-amber {
+            background: #fef3c7;
+            color: #92400e;
+        }
+
+        .rch-gray {
+            background: #f1f5f9;
+            color: #475569;
+        }
+
+        .rch-blue {
+            background: #dbeafe;
+            color: #1d4ed8;
+        }
+
+        .rch-actions {
+            display: flex;
+            gap: 5px;
+            flex-wrap: wrap;
+        }
+
+        .rch-expanded>td {
+            background: #f1f5f9;
+            padding: 12px;
+        }
+
+        .rch-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit,minmax(230px,1fr));
+            gap: 8px;
+        }
+
+        .rch-item {
+            background: white;
+            border: 1px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 10px;
+            overflow-wrap: anywhere;
+            white-space: normal;
+        }
+
+        .rch-item audio {
+            width: 100%;
+            height: 36px;
+            margin-top: 6px;
+        }
+
+        .rch-dialog {
+            border: 0;
+            border-radius: 14px;
+            padding: 0;
+            width: min(92vw,680px);
+            max-height: 90vh;
+            color: #1e293b;
+            box-shadow: 0 16px 60px #0004;
+        }
+
+        .rch-dialog::backdrop {
+            background: #0f172a88;
+        }
+
+        .rch-dialog-body {
+            padding: 16px;
+            display: grid;
+            gap: 10px;
+        }
+
+        .rch-package-summary {
+            max-height: 220px;
+            overflow: auto;
+        }
+
+        .rch-error {
+            color: #b91c1c;
+            font-size: 12px;
+        }
+
+        @media(max-width:1000px) {
+            .rch-cards,.rch-filters {
+                grid-template-columns: repeat(3,minmax(0,1fr));
+            }
+
+        }
+
+        @media(max-width:600px) {
+            .rch-cards,.rch-filters {
+                grid-template-columns: repeat(2,minmax(0,1fr));
+            }
+
+        }
+    </style>
+
+    <div class="rch">
+        <div class="rch-head">
+            <div>
+                <h1 class="rch-title">
+                    Renewal Call History
+                </h1>
+                <div class="rch-muted">
+                    Renewal customer calls and package details.
+                </div>
             </div>
-
-        </div>
-
-        <div style="display:flex; gap:6px;">
-
-            <a
-                href="{{ route('renewal-leads.index') }}"
-                class="rch-button"
-            >
-                Renewal Leads
-            </a>
-
-            <a
-                href="{{ route('renewal-call-history.index') }}"
-                class="rch-button"
-            >
-                Refresh
-            </a>
-
-        </div>
-
-    </div>
-
-
-    {{-- Overview Cards --}}
-
-    @foreach($overviewSections as $section)
-
-        <div class="rch-panel">
-
-            <div class="rch-panel-title">
-
-                {{ $section['title'] }}
-
-                @if($section['range'] === 'today')
-
-                    <span class="rch-muted">
-                        · {{ $today->format('d M Y') }}
-                    </span>
-
-                @endif
-
-            </div>
-
-            <div class="rch-cards">
-
-                @foreach($overviewCards as $card)
-
-                    @php
-
-                        $params = array_merge(
-                            $cardFilters,
-                            [
-                                'date_range' => $section['range'],
-                            ]
-                        );
-
-                        if ($card['key'] === 'missed') {
-
-                            $params['call_type'] = 'missed';
-
-                        } elseif ($card['key'] !== 'total') {
-
-                            $params['status'] = $card['key'];
-                        }
-
-                    @endphp
-
-                    <a
-                        href="{{ route('renewal-call-history.index', $params) }}#renewal-call-list"
-                        class="rch-card"
-                    >
-
-                        <div>
-
-                            <span class="rch-muted">
-
-                                {{ $section['range'] === 'today'
-                                    ? 'Today'
-                                    : 'Total' }}
-
-                                {{ $card['label'] }}
-
-                            </span>
-
-                            <strong class="rch-count">
-
-                                {{ number_format(
-                                    $section['counts'][$card['key']] ?? 0
-                                ) }}
-
-                            </strong>
-
-                        </div>
-
-                        <span class="rch-icon-box rch-{{ $card['color'] }}">
-
-                            <i data-lucide="{{ $card['icon'] }}"></i>
-
-                        </span>
-
-                    </a>
-
-                @endforeach
-
-            </div>
-
-        </div>
-
-    @endforeach
-
-
-    {{-- Filters --}}
-
-    <div class="rch-panel">
-
-        <div class="rch-panel-title">
-            Filter Renewal Call History
-        </div>
-
-        <form
-            method="GET"
-            action="{{ route('renewal-call-history.index') }}"
-        >
-
-            @if(!empty($filters['renewal_lead_id']))
-
-                <input
-                    type="hidden"
-                    name="renewal_lead_id"
-                    value="{{ $filters['renewal_lead_id'] }}"
-                >
-
-            @endif
-
-            <div class="rch-filters">
-
-                {{-- Search --}}
-
-                <div class="rch-field">
-
-                    <label>Search Customer</label>
-
-                    <input
-                        name="search"
-                        value="{{ $search }}"
-                        placeholder="Name, mobile, lead ID"
-                        class="rch-input"
-                    >
-
-                </div>
-
-
-                {{-- Employee --}}
-
-                @if($canFilterEmployees)
-
-                    <div class="rch-field">
-
-                        <label>Employee</label>
-
-                        <select
-                            name="user_id"
-                            class="rch-input"
-                        >
-
-                            <option value="">
-                                All Employees
-                            </option>
-
-                            @foreach($users as $employee)
-
-                                <option
-                                    value="{{ $employee->id }}"
-                                    @selected(
-                                        (string) $selectedUserId
-                                        === (string) $employee->id
-                                    )
-                                >
-
-                                    {{ $employee->name }}
-
-                                </option>
-
-                            @endforeach
-
-                        </select>
-
-                    </div>
-
-                @endif
-
-
-                {{-- Call Status --}}
-
-                <div class="rch-field">
-
-                    <label>Call Status</label>
-
-                    <select
-                        name="status"
-                        class="rch-input"
-                    >
-
-                        <option value="">
-                            All Statuses
-                        </option>
-
-                        @foreach($statuses as $status)
-
-                            <option
-                                value="{{ $status }}"
-                                @selected($selectedStatus === $status)
-                            >
-
-                                {{ $statusLabel($status) }}
-
-                            </option>
-
-                        @endforeach
-
-                    </select>
-
-                </div>
-
-
-                {{-- Customer Status --}}
-
-                <div class="rch-field">
-
-                    <label>Customer Status</label>
-
-                    <select
-                        name="customer_status"
-                        class="rch-input"
-                    >
-
-                        <option value="">
-                            All Customers
-                        </option>
-
-                        <option
-                            value="active"
-                            @selected($customerStatus === 'active')
-                        >
-                            Active
-                        </option>
-
-                        <option
-                            value="inactive"
-                            @selected($customerStatus === 'inactive')
-                        >
-                            Inactive
-                        </option>
-
-                    </select>
-
-                </div>
-
-
-                {{-- Packages --}}
-
-                <div class="rch-field">
-
-                    <label>Package Expiry</label>
-
-                    <select
-                        name="package"
-                        class="rch-input"
-                    >
-
-                        <option value="">
-                            All Packages
-                        </option>
-
-                        <option
-                            value="expiring_soon"
-                            @selected($packageFilter === 'expiring_soon')
-                        >
-                            Expiring in 30 Days
-                        </option>
-
-                        <option
-                            value="expired_two_months"
-                            @selected($packageFilter === 'expired_two_months')
-                        >
-                            Expired Before 2 Months
-                        </option>
-
-                    </select>
-
-                </div>
-
-
-                {{-- Date Range --}}
-
-                <div class="rch-field">
-
-                    <label>Date Range</label>
-
-                    <select
-                        name="date_range"
-                        id="rch-date-range"
-                        class="rch-input"
-                    >
-
-                        @foreach($dateRanges as $key => $label)
-
-                            <option
-                                value="{{ $key }}"
-                                @selected($dateRange === $key)
-                            >
-
-                                {{ $label }}
-
-                            </option>
-
-                        @endforeach
-
-                    </select>
-
-                </div>
-
-
-                {{-- Custom Dates --}}
-
-                <div
-                    class="rch-field"
-                    data-rch-custom-date
-                    @if($dateRange !== 'custom') hidden @endif
-                >
-
-                    <label>From Date</label>
-
-                    <input
-                        type="date"
-                        name="date_from"
-                        value="{{ $filters['date_from'] ?? '' }}"
-                        class="rch-input"
-                    >
-
-                </div>
-
-                <div
-                    class="rch-field"
-                    data-rch-custom-date
-                    @if($dateRange !== 'custom') hidden @endif
-                >
-
-                    <label>To Date</label>
-
-                    <input
-                        type="date"
-                        name="date_to"
-                        value="{{ $filters['date_to'] ?? '' }}"
-                        class="rch-input"
-                    >
-
-                </div>
-
-
-                {{-- Direction --}}
-
-                <div class="rch-field">
-
-                    <label>Direction</label>
-
-                    <select
-                        name="direction"
-                        class="rch-input"
-                    >
-
-                        <option value="">
-                            All Directions
-                        </option>
-
-                        <option
-                            value="incoming"
-                            @selected(request('direction') === 'incoming')
-                        >
-                            Incoming
-                        </option>
-
-                        <option
-                            value="outgoing"
-                            @selected(request('direction') === 'outgoing')
-                        >
-                            Outgoing
-                        </option>
-
-                    </select>
-
-                </div>
-
-
-                {{-- Call Type --}}
-
-                <div class="rch-field">
-
-                    <label>Call Type</label>
-
-                    <select
-                        name="call_type"
-                        class="rch-input"
-                    >
-
-                        <option value="">
-                            All Call Types
-                        </option>
-
-                        @foreach([
-                            'incoming',
-                            'outgoing',
-                            'missed',
-                            'rejected'
-                        ] as $type)
-
-                            <option
-                                value="{{ $type }}"
-                                @selected(request('call_type') === $type)
-                            >
-
-                                {{ ucfirst($type) }}
-
-                            </option>
-
-                        @endforeach
-
-                    </select>
-
-                </div>
-
-
-                {{-- Per Page --}}
-
-                <div class="rch-field">
-
-                    <label>Records Per Page</label>
-
-                    <input
-                        type="number"
-                        name="per_page"
-                        min="1"
-                        max="500"
-                        value="{{ $perPage }}"
-                        class="rch-input"
-                    >
-
-                </div>
-
-            </div>
-
             <div class="rch-actions">
-
-                <button
-                    type="submit"
-                    class="rch-button rch-primary"
-                >
-                    Apply Filters
-                </button>
-
-                <a
-                    href="{{ route('renewal-call-history.index') }}"
-                    class="rch-button"
-                >
-                    Reset
+                <a class="rch-btn" href="{{ route('renewal-leads.index') }}">
+                    Renewal Leads
                 </a>
-
+                <a class="rch-btn" href="{{ route('renewal-call-history.index') }}">
+                    Refresh
+                </a>
             </div>
-
-        </form>
-
-    </div>
-
-
-    {{-- Call History Table --}}
-
-    <div
-        class="rch-panel"
-        id="renewal-call-list"
-    >
-
-        <div class="rch-panel-title">
-
-            <div class="rch-header">
-
-                <div>
-
-                    All Renewal Call History
-
-                    <div class="rch-muted">
-
-                        Showing
-                        {{ $histories->firstItem() ?? 0 }}
-                        –
-                        {{ $histories->lastItem() ?? 0 }}
-                        of
-                        {{ number_format($histories->total()) }}
-                        calls
-
-                    </div>
-
+        </div>
+        @foreach([['title'=>"Today's Calling Overview",'range'=>'today','counts'=>$todayOverview],['title'=>'Overall Calling Overview','range'=>'all','counts'=>$overallOverview]] as $section)
+            <section class="rch-panel">
+                <div class="rch-head">
+                    <strong>
+                        {{ $section['title'] }}
+                    </strong>
+                    @if($section['range']==='today')
+                        <span class="rch-muted">
+                            {{ $today->format('d M Y') }}
+                        </span>
+                    @endif
                 </div>
+                <div class="rch-cards">
+                    @foreach($cards as $key=>$name)
+                        @php
+                            $params = array_merge($cardFilters,['date_range'=>$section['range']]);
+                            if ($key === 'missed') {
+                                $params['call_type'] = 'missed';
+                            } elseif ($key !== 'total') {
+                                $params['status'] = $key;
+                            }
+                        @endphp
 
+                        <a class="rch-card" href="{{ route('renewal-call-history.index',$params) }}#renewal-call-list">
+                            <span class="rch-muted">
+                                {{ $section['range']==='today'?'Today':'Total' }} {{ $name }}
+                            </span>
+                            <strong class="rch-count">
+                                {{ number_format($section['counts'][$key]??0) }}
+                            </strong>
+                        </a>
+                    @endforeach
+                </div>
+            </section>
+        @endforeach
+        <section class="rch-panel">
+            <div class="rch-head">
+                <strong>
+                    Filter Renewal Call History
+                </strong>
+            </div>
+            <form method="GET" action="{{ route('renewal-call-history.index') }}">
+                @if(!empty($filters['renewal_lead_id']))
+                    <input type="hidden" name="renewal_lead_id" value="{{ $filters['renewal_lead_id'] }}">
+                @endif
+                <div class="rch-filters">
+                    <div class="rch-field">
+                        <label>
+                            Search Customer
+                        </label>
+                        <input class="rch-input" name="search" value="{{ $search }}" placeholder="Name, mobile, lead ID">
+                    </div>
+                    @if($canFilterEmployees)
+                        <div class="rch-field">
+                            <label>
+                                Employee
+                            </label>
+                            <select class="rch-input" name="user_id">
+                                <option value="">
+                                    All Employees
+                                </option>
+                                @foreach($users as $employee)
+                                    <option value="{{ $employee->id }}" @selected((string)$selectedUserId===(string)$employee->id)>
+                                        {{ $employee->name }}
+                                    </option>
+                                @endforeach
+                            </select>
+                        </div>
+                    @endif
+                    <div class="rch-field">
+                        <label>
+                            Call Status
+                        </label>
+                        <select class="rch-input" name="status">
+                            <option value="">
+                                All Statuses
+                            </option>
+                            @foreach($statuses as $status)
+                                <option value="{{ $status }}" @selected($selectedStatus===$status)>
+                                    {{ $label($status) }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="rch-field">
+                        <label>
+                            Customer Status
+                        </label>
+                        <select class="rch-input" name="customer_status">
+                            <option value="">
+                                All Customers
+                            </option>
+                            @foreach(['active'=>'Active','inactive'=>'Inactive'] as $v=>$t)
+                                <option value="{{ $v }}" @selected($customerStatus===$v)>
+                                    {{ $t }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="rch-field">
+                        <label>
+                            Package Expiry
+                        </label>
+                        <select class="rch-input" name="package">
+                            <option value="">
+                                All Packages
+                            </option>
+                            @foreach(['expiring_soon'=>'Expiring in 30 Days','expired_two_months'=>'Expired Before 2 Months'] as $v=>$t)
+                                <option value="{{ $v }}" @selected($packageFilter===$v)>
+                                    {{ $t }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="rch-field">
+                        <label>
+                            Date Range
+                        </label>
+                        <select class="rch-input" name="date_range" id="rch-date-range">
+                            @foreach($ranges as $v=>$t)
+                                <option value="{{ $v }}" @selected($dateRange===$v)>
+                                    {{ $t }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    @foreach(['date_from'=>'From Date','date_to'=>'To Date'] as $v=>$t)
+                        <div class="rch-field" data-rch-custom-date @if($dateRange!=='custom') hidden @endif>
+                            <label>
+                                {{ $t }}
+                            </label>
+                            <input class="rch-input" type="date" name="{{ $v }}" value="{{ $filters[$v]??'' }}">
+                        </div>
+                    @endforeach
+                    <div class="rch-field">
+                        <label>
+                            Direction
+                        </label>
+                        <select class="rch-input" name="direction">
+                            <option value="">
+                                All Directions
+                            </option>
+                            @foreach(['incoming','outgoing'] as $v)
+                                <option value="{{ $v }}" @selected(request('direction')===$v)>
+                                    {{ ucfirst($v) }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="rch-field">
+                        <label>
+                            Call Type
+                        </label>
+                        <select class="rch-input" name="call_type">
+                            <option value="">
+                                All Call Types
+                            </option>
+                            @foreach(['incoming','outgoing','missed','rejected'] as $v)
+                                <option value="{{ $v }}" @selected(request('call_type')===$v)>
+                                    {{ ucfirst($v) }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="rch-field">
+                        <label>
+                            Records Per Page
+                        </label>
+                        <input class="rch-input" type="number" name="per_page" min="1" max="500" value="{{ $perPage }}">
+                    </div>
+                </div>
+                <div class="rch-head">
+                    <div class="rch-actions">
+                        <button class="rch-btn rch-primary" type="submit">
+                            Apply Filters
+                        </button>
+                        <a class="rch-btn" href="{{ route('renewal-call-history.index') }}">
+                            Reset
+                        </a>
+                    </div>
+                </div>
+            </form>
+        </section>
+        <section class="rch-panel" id="renewal-call-list">
+            <div class="rch-head">
+                <div>
+                    <strong>
+                        All Renewal Call History
+                    </strong>
+                    <div class="rch-muted">
+                        Showing {{ $histories->firstItem()??0 }} – {{ $histories->lastItem()??0 }} of {{ number_format($histories->total()) }} calls
+                    </div>
+                </div>
                 <span class="rch-badge rch-blue">
                     Latest Calls First
                 </span>
-
             </div>
-
-        </div>
-
-        <div class="rch-scroll">
-
-            <table class="rch-table">
-
-                <thead>
-
-                    <tr>
-
-                        <th>#</th>
-
-                        <th>Customer</th>
-
-                        <th>Employee</th>
-
-                        <th>Call Type</th>
-
-                        <th>Call Status</th>
-
-                        <th>Latest Call Status</th>
-
-                        <th>Packages</th>
-
-                        <th>Call Date & Time</th>
-
-                        <th>Duration / Calls</th>
-
-                        <th>Action</th>
-
-                    </tr>
-
-                </thead>
-
-                <tbody>
-
-                    @forelse($histories as $call)
-
-                        @php
-
-                            $lead = $call->renewalLead;
-
-                            $packages = $lead?->packages
-                                ?? collect();
-
-                            $callStatus = (string) $call->call_status;
-
-                            $latestStatus = (string)
-                                $call->latest_call_status;
-
-                            $callDate = (
-                                $call->call_at
-                                ?? $call->created_at
-                            )?->copy()
-                                ->setTimezone($reportTimezone);
-
-                            $mobile = $call->mobile
-                                ?: $lead?->phone;
-
-                            $customerState = match (
-                                (string) $lead?->customer_status
-                            ) {
-                                '1' => 'Active',
-                                '0', 'inactive' => 'Inactive',
-                                'new' => 'New',
-                                default => 'Unknown',
-                            };
-
-                        @endphp
-
+            <div class="rch-scroll">
+                <table class="rch-table">
+                    <thead>
                         <tr>
-
-                            <td>
-
-                                {{ $histories->firstItem() + $loop->index }}
-
-                            </td>
-
-
-                            {{-- Customer --}}
-
-                            <td>
-
-                                <div class="rch-name">
-
-                                    {{ $lead?->business_name
-                                        ?: $lead?->name
-                                        ?: 'Customer unavailable' }}
-
-                                </div>
-
-                                <div class="rch-muted">
-
-                                    {{ $mobile ?: '—' }}
-
-                                </div>
-
-                                <div class="rch-muted">
-
-                                    {{ $lead?->city }}
-
-                                    {{ $lead?->state
-                                        ? ', '.$lead->state
-                                        : '' }}
-
-                                </div>
-
-                                @if($lead)
-
-                                    <span class="rch-badge rch-{{ $customerState === 'Active'
-                                        ? 'green'
-                                        : ($customerState === 'Inactive' ? 'red' : 'gray') }}">
-
-                                        {{ $customerState }}
-
-                                    </span>
-
-                                @endif
-
-                            </td>
-
-
-                            {{-- Employee --}}
-
-                            <td>
-
-                                {{ $call->user?->name
-                                    ?? 'Unknown User' }}
-
-                            </td>
-
-
-                            {{-- Call Type --}}
-
-                            <td>
-
-                                <span class="rch-badge rch-{{ $call->call_type === 'missed'
-                                    ? 'red'
-                                    : 'blue' }}">
-
-                                    {{ ucwords(str_replace(
-                                        '_',
-                                        ' ',
-                                        $call->call_type
-                                            ?: $call->direction
-                                            ?: 'CRM'
-                                    )) }}
-
-                                </span>
-
-                                <div class="rch-muted">
-
-                                    {{ ucfirst($call->direction ?? '') }}
-
-                                </div>
-
-                            </td>
-
-
-                            {{-- Actual Call Status --}}
-
-                            <td>
-
-                                <span class="rch-badge rch-{{ $call->call_type === 'missed'
-                                    ? 'red'
-                                    : ($statusColors[$callStatus] ?? 'gray') }}">
-
-                                    {{ $call->call_type === 'missed'
-                                        ? 'Missed Call'
-                                        : $statusLabel($callStatus) }}
-
-                                </span>
-
-                            </td>
-
-
-                            {{-- Latest Call Status --}}
-
-                            <td>
-
-                                <span class="rch-badge rch-{{ $call->latest_call_type === 'missed'
-                                    ? 'red'
-                                    : ($statusColors[$latestStatus] ?? 'gray') }}">
-
-                                    {{ $call->latest_call_type === 'missed'
-                                        ? 'Missed Call'
-                                        : $statusLabel($latestStatus) }}
-
-                                </span>
-
-                            </td>
-
-
-                            {{-- All Customer Packages --}}
-
-                            <td>
-
-                                <div
-                                    class="rch-name"
-                                    style="margin-bottom:5px;"
-                                >
-
-                                    {{ $packages->count() }} Packages
-
-                                </div>
-
-                                <div class="rch-package-list">
-
-                                    @forelse($packages as $package)
-
-                                        @php
-
-                                            $startDate = $package
-                                                ->start_date
-                                                ?->toDateString();
-
-                                            $expiryDate = $package
-                                                ->expiry_date
-                                                ?->toDateString();
-
-                                            $todayDate = $today
-                                                ->toDateString();
-
-                                            $packageStatus = match (true) {
-
-                                                $expiryDate !== null
-                                                    && $expiryDate < $todayDate
-                                                    => 'expired',
-
-                                                (string) $package->package_status !== '1'
-                                                    => 'inactive',
-
-                                                $startDate !== null
-                                                    && $startDate > $todayDate
-                                                    => 'upcoming',
-
-                                                $startDate === null
-                                                    || $expiryDate === null
-                                                    => 'unknown',
-
-                                                $expiryDate <= $today
-                                                    ->addDays(30)
-                                                    ->toDateString()
-                                                    => 'expiring_soon',
-
-                                                default => 'active',
-                                            };
-
-                                            $packageColor = match ($packageStatus) {
-
-                                                'active' => 'green',
-
-                                                'expired',
-                                                'inactive' => 'red',
-
-                                                'expiring_soon' => 'amber',
-
-                                                'upcoming' => 'blue',
-
-                                                default => 'gray',
-                                            };
-
-                                        @endphp
-
-                                        <div class="rch-package">
-
-                                            <div class="rch-package-top">
-
-                                                <span class="rch-package-name">
-
-                                                    {{ $package->package_name
-                                                        ?: 'Package' }}
-
-                                                </span>
-
-                                                <span class="rch-badge rch-{{ $packageColor }}">
-
-                                                    {{ ucwords(str_replace(
-                                                        '_',
-                                                        ' ',
-                                                        $packageStatus
-                                                    )) }}
-
-                                                </span>
-
-                                            </div>
-
-                                            <div class="rch-package-dates">
-
-                                                Start:
-
-                                                {{ $package->start_date
-                                                    ?->format('d M Y')
-                                                    ?? '—' }}
-
-                                            </div>
-
-                                            <div class="rch-package-dates">
-
-                                                Expiry:
-
-                                                <strong>
-
-                                                    {{ $package->expiry_date
-                                                        ?->format('d M Y')
-                                                        ?? '—' }}
-
-                                                </strong>
-
-                                            </div>
-
-                                            <div class="rch-package-dates">
-
-                                                Price:
-
-                                                ₹{{ number_format(
-                                                    (float) (
-                                                        $package->selling_price
-                                                        ?? $package->package_price
-                                                        ?? 0
-                                                    ),
-                                                    2
-                                                ) }}
-
-                                            </div>
-
-                                        </div>
-
-                                    @empty
-
-                                        <span class="rch-muted">
-                                            No packages available
-                                        </span>
-
-                                    @endforelse
-
-                                </div>
-
-                            </td>
-
-
-                            {{-- Date And Time --}}
-
-                            <td>
-
-                                <div class="rch-name">
-
-                                    {{ $callDate?->format('d M Y') ?? '—' }}
-
-                                </div>
-
-                                <div class="rch-muted">
-
-                                    {{ $callDate?->format('h:i:s A') }}
-
-                                </div>
-
-                            </td>
-
-
-                            {{-- Duration And Call Count --}}
-
-                            <td>
-
-                                <div class="rch-name">
-
-                                    {{ $formatDuration(
-                                        $call->call_duration
-                                    ) }}
-
-                                </div>
-
-                                <div class="rch-muted">
-
-                                    {{ $lead
-                                        ? $lead->call_histories_count
-                                        : 1 }}
-
-                                    Calls
-
-                                </div>
-
-                            </td>
-
-
-                            {{-- Actions --}}
-
-                            <td>
-
-                                <button
-                                    type="button"
-                                    class="rch-button"
-                                    data-rch-history="{{ $call->id }}"
-                                    data-url="{{ route(
-                                        'renewal-call-history.history',
-                                        ['history' => $call->id]
-                                    ) }}"
-                                    aria-expanded="false"
-                                >
-
-                                    View History
-
-                                </button>
-
-                                @if($call->recording)
-
-                                    <div style="margin-top:5px;">
-
-                                        <a
-                                            class="rch-button"
-                                            href="{{ route(
-                                                'renewal-call-history.recording',
-                                                ['history' => $call->id]
-                                            ) }}"
-                                            target="_blank"
-                                            rel="noopener"
-                                        >
-
-                                            Recording
-
-                                        </a>
-
+                            <th>
+                                #
+                            </th>
+                            <th>
+                                Customer
+                            </th>
+                            <th>
+                                Employee
+                            </th>
+                            <th>
+                                Call Type
+                            </th>
+                            <th>
+                                Call Status
+                            </th>
+                            <th>
+                                Latest Call Status
+                            </th>
+                            <th>
+                                Packages
+                            </th>
+                            <th>
+                                Call Date &amp; Time
+                            </th>
+                            <th>
+                                Duration / Calls
+                            </th>
+                            <th>
+                                Action
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($histories as $call)
+                            @php
+                                $lead=$call->renewalLead;
+                                $packages=$lead?->packages??collect();
+                                $name=$lead?->business_name?:($lead?->name?:'Customer unavailable');
+                                $mobile=$call->mobile?:$lead?->phone;
+                                $callDate=($call->call_at??$call->created_at)?->copy()->setTimezone($reportTimezone);
+                                $actual=$call->call_type==='missed'?'missed':$call->call_status;
+                                $latest=$call->latest_call_type==='missed'?'missed':$call->latest_call_status;
+                                $customerState=match((string)$lead?->customer_status){
+                                    '1',
+                                    'active'=>'Active',
+                                    '0',
+                                    'inactive'=>'Inactive',
+                                    'new'=>'New',
+                                    default=>'Unknown'
+                                };
+                                $canRemind=$lead && !$lead->source_archived_at && auth()->user()->is_active && (auth()->user()->hasRole('super_admin') || ((int)$lead->assigned_to===(int)auth()->id() && (int)$lead->company_id===(int)auth()->user()->company_id));
+                            @endphp
+
+                            <tr>
+                                <td>
+                                    {{ $histories->firstItem()+$loop->index }}
+                                </td>
+                                <td>
+                                    <strong>
+                                        {{ $name }}
+                                    </strong>
+                                    <div class="rch-muted">
+                                        {{ $mobile?:'—' }}
                                     </div>
+                                    <div class="rch-muted">
+                                        {{ $lead?->city }} {{ $lead?->state }}
+                                    </div>
+                                    <span class="rch-badge rch-{{ $customerState==='Active'?'green':($customerState==='Inactive'?'red':'gray') }}">
+                                        {{ $customerState }}
+                                    </span>
+                                </td>
+                                <td>
+                                    {{ $call->user?->name??'Unknown User' }}
+                                </td>
+                                <td>
+                                    {{ ucfirst($call->call_type?:($call->direction?:'CRM')) }}
+                                </td>
+                                <td>
+                                    <span class="rch-badge rch-{{ $color($actual) }}">
+                                        {{ $label($actual) }}
+                                    </span>
+                                </td>
+                                <td>
+                                    <span class="rch-badge rch-{{ $color($latest) }}">
+                                        {{ $label($latest) }}
+                                    </span>
+                                </td>
+                                <td>
+                                    {{ $packages->count() }} Packages
+                                </td>
+                                <td>
+                                    {{ $callDate?->format('d M Y')??'—' }}
+                                    <div class="rch-muted">
+                                        {{ $callDate?->format('h:i:s A') }}
+                                    </div>
+                                </td>
+                                <td>
+                                    {{ $duration($call->call_duration) }}
+                                    <div class="rch-muted">
+                                        {{ $lead?->call_histories_count??1 }} Calls
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="rch-actions">
+                                        <button type="button" class="rch-btn" data-rch-toggle="history" data-id="{{ $call->id }}" data-url="{{ route('renewal-call-history.history',['history'=>$call->id]) }}" aria-expanded="false">
+                                            View History
+                                        </button>
+                                        <button type="button" class="rch-btn" data-rch-toggle="packages" data-id="{{ $call->id }}" aria-expanded="false">
+                                            View Packages
+                                        </button>
+                                        @if($canRemind)
+                                            <button type="button" class="rch-btn rch-primary" data-rch-remind data-id="{{ $call->id }}" data-name="{{ $name }}" data-mobile="{{ $mobile }}" data-url="{{ route('renewal-web-reminders.store',['renewalLead'=>$lead->id]) }}">
+                                                Set Reminder
+                                            </button>
+                                        @endif
+                                        @if($call->recording)
+                                            <a class="rch-btn" href="{{ route('renewal-call-history.recording',['history'=>$call->id]) }}" target="_blank" rel="noopener">
+                                                Recording
+                                            </a>
+                                        @endif
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr id="rch-history-{{ $call->id }}" class="rch-expanded" hidden>
+                                <td colspan="10">
+                                    <div class="rch-head">
+                                        <strong>
+                                            Call History — {{ $name }}
+                                        </strong>
+                                    </div>
+                                    <div class="rch-grid" data-rch-history-content>
+                                    </div>
+                                </td>
+                            </tr>
+                            <tr id="rch-packages-{{ $call->id }}" class="rch-expanded" hidden>
+                                <td colspan="10">
+                                    <div class="rch-head">
+                                        <strong>
+                                            All Packages — {{ $name }} ({{ $packages->count() }})
+                                        </strong>
+                                    </div>
+                                    <div class="rch-grid" data-rch-package-content>
+                                        @forelse($packages as $package)
+                                            @php
+                                                $start=$package->start_date?->toDateString();
+                                                $expiry=$package->expiry_date?->toDateString();
+                                                $todayDate=$today->toDateString();
+                                                $ps=match(true){
+                                                    $expiry!==null&&$expiry<$todayDate=>'Expired',
+                                                    (string)$package->package_status!=='1'=>'Inactive',
+                                                    $start!==null&&$start>$todayDate=>'Upcoming',
+                                                    $start===null||$expiry===null=>'Unknown',
+                                                    $expiry<=$today->addDays(30)->toDateString()=>'Expiring Soon',
+                                                    default=>'Active'
+                                                };
+                                                $pc=match($ps){
+                                                    'Active'=>'green',
+                                                    'Expired',
+                                                    'Inactive'=>'red',
+                                                    'Expiring Soon'=>'amber',
+                                                    'Upcoming'=>'blue',
+                                                    default=>'gray'
+                                                };
+                                            @endphp
 
-                                @endif
-
-                            </td>
-
-                        </tr>
-
-
-                        {{-- Expandable Call History --}}
-
-                        <tr
-                            id="rch-history-row-{{ $call->id }}"
-                            class="rch-history-row"
-                            hidden
-                        >
-
-                            <td colspan="10">
-
-                                <div
-                                    id="rch-history-content-{{ $call->id }}"
-                                    class="rch-history-content"
-                                ></div>
-
-                            </td>
-
-                        </tr>
-
-                    @empty
-
-                        <tr>
-
-                            <td
-                                colspan="10"
-                                style="text-align:center; padding:35px;"
-                            >
-
-                                No renewal call history found.
-
-                            </td>
-
-                        </tr>
-
-                    @endforelse
-
-                </tbody>
-
-            </table>
-
-        </div>
-
-        <div class="rch-pagination">
-
-            {{ $histories->links() }}
-
-        </div>
-
+                                            <div class="rch-item">
+                                                <div class="rch-head" style="padding:0">
+                                                    <strong>
+                                                        {{ $package->package_name?:'Package' }}
+                                                    </strong>
+                                                    <span class="rch-badge rch-{{ $pc }}">
+                                                        {{ $ps }}
+                                                    </span>
+                                                </div>
+                                                <div class="rch-muted">
+                                                    Start: {{ $package->start_date?->format('d M Y')??'—' }}
+                                                </div>
+                                                <div>
+                                                    Expiry:
+                                                    <strong>
+                                                        {{ $package->expiry_date?->format('d M Y')??'—' }}
+                                                    </strong>
+                                                </div>
+                                                <div>
+                                                    Price: {{ $package->package_price!==null?'₹'.number_format((float)$package->package_price,2):'—' }}
+                                                </div>
+                                                <div>
+                                                    Selling Price: {{ $package->selling_price!==null?'₹'.number_format((float)$package->selling_price,2):'—' }}
+                                                </div>
+                                                @if($package->package_description)
+                                                    <div class="rch-muted">
+                                                        {{ $package->package_description }}
+                                                    </div>
+                                                @endif
+                                            </div>
+                                        @empty
+                                            <div class="rch-muted">
+                                                No packages available.
+                                            </div>
+                                        @endforelse
+                                    </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr>
+                                <td colspan="10" style="text-align:center;padding:35px">
+                                    No renewal call history found.
+                                </td>
+                            </tr>
+                        @endforelse
+                    </tbody>
+                </table>
+            </div>
+            <div class="rch-head">
+                {{ $histories->links() }}
+            </div>
+        </section>
+        <dialog id="rch-set-dialog" class="rch-dialog">
+            <form id="rch-set-form" class="rch-dialog-body">
+                <div class="rch-head" style="padding:0">
+                    <strong class="rch-title">
+                        Set Renewal Reminder
+                    </strong>
+                    <button type="button" class="rch-btn" id="rch-set-close" aria-label="Close">
+                        ×
+                    </button>
+                </div>
+                <div>
+                    <strong id="rch-set-name">
+                    </strong>
+                    <div class="rch-muted" id="rch-set-mobile">
+                    </div>
+                </div>
+                <div class="rch-package-summary rch-grid" id="rch-set-packages">
+                </div>
+                <div class="rch-field">
+                    <label for="rch-remind-at">
+                        Reminder Date &amp; Time (IST)
+                    </label>
+                    <input id="rch-remind-at" class="rch-input" type="datetime-local" name="remind_at" required>
+                </div>
+                <div class="rch-field">
+                    <label for="rch-message">
+                        Reminder Message
+                    </label>
+                    <textarea id="rch-message" class="rch-input" name="message" maxlength="500" rows="3" required></textarea>
+                </div>
+                <div id="rch-set-error" class="rch-error" role="alert">
+                </div>
+                <button class="rch-btn rch-primary" type="submit">
+                    Save Reminder
+                </button>
+            </form>
+        </dialog>
     </div>
-
-</div>
-
-
-<script>
-
-document.addEventListener('DOMContentLoaded', function () {
-
-    const dateRange = document.getElementById(
-        'rch-date-range'
-    );
-
-    function updateCustomDates() {
-
-        document.querySelectorAll(
-            '[data-rch-custom-date]'
-        ).forEach(function (field) {
-
-            const custom = dateRange?.value === 'custom';
-
-            field.hidden = !custom;
-
-            const input = field.querySelector('input');
-
-            if (input) {
-
-                input.disabled = !custom;
-
-                input.required = custom;
-            }
-        });
-    }
-
-    dateRange?.addEventListener(
-        'change',
-        updateCustomDates
-    );
-
-    updateCustomDates();
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Format Call Duration
-    |--------------------------------------------------------------------------
-    */
-
-    function formatDuration(value) {
-
-        const seconds = Math.max(
-            0,
-            Number(value) || 0
-        );
-
-        return [
-
-            Math.floor(seconds / 3600),
-
-            Math.floor((seconds % 3600) / 60),
-
-            Math.floor(seconds % 60)
-
-        ].map(
-            value => String(value).padStart(2, '0')
-        ).join(':');
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Render Renewal History
-    |--------------------------------------------------------------------------
-    */
-
-    async function loadHistory(
-        url,
-        container,
-        append = false
-    ) {
-
-        const requestId = String(
-            Number(container.dataset.requestId || 0) + 1
-        );
-
-        container.dataset.requestId = requestId;
-
-        if (!append) {
-
-            container.querySelectorAll('audio')
-                .forEach(audio => audio.pause());
-
-            container.textContent = 'Loading history...';
-        }
-
-        try {
-
-            const response = await fetch(url, {
-
-                credentials: 'same-origin',
-
-                headers: {
-
-                    'Accept': 'application/json',
-
-                    'X-Requested-With': 'XMLHttpRequest',
-                }
-            });
-
-            if (!response.ok) {
-
-                throw new Error(
-                    'Unable to load renewal call history.'
-                );
-            }
-
-            const result = await response.json();
-
-            if (
-                container.dataset.requestId !== requestId
-            ) {
+    <script>
+        (() => {
+            const root = document.querySelector(".rch");
+            if (!root)
                 return;
+            const dateRange = document.getElementById("rch-date-range");
+            function dates() {
+                root.querySelectorAll("[data-rch-custom-date]").forEach(el => {
+                    const on = dateRange.value === "custom";
+                    el.hidden = !on;
+                    el.querySelector("input").disabled = !on;
+                    el.querySelector("input").required = on;
+                });
             }
-
-            if (!append) {
-
-                container.replaceChildren();
+            dateRange.addEventListener("change", dates);
+            dates();
+            const fmt = s => {
+                s = Math.max(0, Math.floor(Number(s) || 0));
+                return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map(n => String(n).padStart(2, "0")).join(":");
+            };
+            function node(tag, txt, cls) {
+                const el = document.createElement(tag);
+                if (cls)
+                    el.className = cls;
+                if (txt !== undefined)
+                    el.textContent = txt;
+                return el;
             }
-
-            container.querySelector(
-                '.rch-load-more'
-            )?.remove();
-
-            if (!result.data?.length) {
-
-                if (!append) {
-
-                    container.textContent =
-                        'No call history available.';
-                }
-
-                return;
-            }
-
-            result.data.forEach(function (call) {
-
-                const item = document.createElement('div');
-
-                item.className = 'rch-history-item';
-
-                const heading = document.createElement('div');
-
-                heading.className = 'rch-name';
-
-                heading.textContent =
-                    call.employee || 'Unknown User';
-
-                item.appendChild(heading);
-
-                const status = document.createElement('span');
-
-                const value = String(
-                    call.call_status || ''
-                );
-
-                status.className = 'rch-badge';
-
-                if (
-                    call.call_type === 'missed'
-                    || value === 'missed'
-                ) {
-
-                    status.textContent = 'MISSED CALL';
-
-                    status.classList.add('rch-red');
-
-                } else {
-
-                    status.textContent = value
-                        .replaceAll('_', ' ')
-                        .toUpperCase();
-
-                    if ([
-                        'interested',
-                        'demo_sent',
-                        'converted',
-                        'answered',
-                        'completed'
-                    ].includes(value)) {
-
-                        status.classList.add('rch-green');
-
-                    } else if ([
-                        'not_interested',
-                        'rejected'
-                    ].includes(value)) {
-
-                        status.classList.add('rch-red');
-
-                    } else {
-
-                        status.classList.add('rch-amber');
+            async function history(url, content, append = false) {
+                const id = String(Number(content.dataset.requestId || 0) + 1);
+                content.dataset.requestId = id;
+                if (!append)
+                    content.textContent = "Loading history...";
+                try {
+                    const res = await fetch(url, {
+                        credentials: "same-origin",
+                        headers: {
+                            Accept: "application/json",
+                            "X-Requested-With": "XMLHttpRequest"
+                        }
+                    });
+                    if (!res.ok)
+                        throw new Error("Unable to load history (" + res.status + ").");
+                    const json = await res.json();
+                    if (content.dataset.requestId !== id)
+                        return;
+                    if (!append)
+                        content.replaceChildren();
+                    content.querySelector("[data-rch-more]")?.remove();
+                    if (!json.data?.length && !append) {
+                        content.textContent = "No call history available.";
+                        return;
+                    }
+                    for (const call of json.data || []) {
+                        const item = node("div", undefined, "rch-item");
+                        item.append(node("strong", call.employee || "Unknown User"));
+                        const status = call.call_type === "missed" ? "MISSED CALL" : String(call.call_status || "\u2014").replaceAll("_", " ").toUpperCase();
+                        item.append(node("div", status, "rch-badge " + (["INTERESTED", "DEMO SENT", "COMPLETED", "ANSWERED", "CONVERTED"].includes(status) ? "rch-green" : (["MISSED CALL", "NOT INTERESTED", "REJECTED"].includes(status) ? "rch-red" : "rch-amber"))));
+                        item.append(node("div", [call.date || "\u2014", call.mobile || "\u2014", call.call_type || call.direction || "\u2014", "Duration: " + fmt(call.duration)].join(" | "), "rch-muted"));
+                        if (call.remarks)
+                            item.append(node("div", "Remarks: " + call.remarks));
+                        if (call.recording_url) {
+                            const audio = node("audio");
+                            audio.controls = true;
+                            audio.preload = "none";
+                            audio.src = call.recording_url;
+                            audio.addEventListener("play", () => document.querySelectorAll("audio").forEach(a => {
+                                if (a !== audio)
+                                    a.pause();
+                            }));
+                            item.append(audio);
+                        }
+                        else
+                            item.append(node("div", "No recording available", "rch-muted"));
+                        content.append(item);
+                    }
+                    if (json.next_page_url) {
+                        const more = node("button", "Load Older Calls", "rch-btn");
+                        more.type = "button";
+                        more.dataset.rchMore = "1";
+                        more.onclick = async () => {
+                            more.disabled = true;
+                            try {
+                                await history(json.next_page_url, content, true);
+                            }
+                            finally {
+                                more.disabled = false;
+                            }
+                        };
+                        content.append(more);
                     }
                 }
-
-                item.appendChild(status);
-
-                const details = document.createElement('div');
-
-                details.className = 'rch-muted';
-
-                details.style.marginTop = '6px';
-
-                details.textContent =
-                    (call.date || '—')
-                    + ' | '
-                    + (call.mobile || '—')
-                    + ' | '
-                    + (call.call_type || call.direction || '—')
-                    + ' | Duration: '
-                    + formatDuration(call.duration);
-
-                item.appendChild(details);
-
-                if (call.remarks) {
-
-                    const remarks = document.createElement('div');
-
-                    remarks.style.marginTop = '6px';
-
-                    remarks.textContent =
-                        'Remarks: ' + call.remarks;
-
-                    item.appendChild(remarks);
+                catch (e) {
+                    if (content.dataset.requestId !== id)
+                        return;
+                    if (!append)
+                        content.textContent = e.message;
+                    else
+                        content.append(node("div", e.message, "rch-error"));
                 }
-
-                if (call.recording_url) {
-
-                    const audio = document.createElement('audio');
-
-                    audio.controls = true;
-
-                    audio.preload = 'none';
-
-                    audio.src = call.recording_url;
-
-                    audio.addEventListener('play', function () {
-
-                        document.querySelectorAll('audio')
-                            .forEach(function (other) {
-
-                                if (other !== audio) {
-
-                                    other.pause();
-                                }
-                            });
-                    });
-
-                    item.appendChild(audio);
-
-                } else {
-
-                    const message = document.createElement('div');
-
-                    message.className = 'rch-muted';
-
-                    message.style.marginTop = '6px';
-
-                    message.textContent =
-                        'No recording available';
-
-                    item.appendChild(message);
+            }
+            root.querySelectorAll("[data-rch-toggle]").forEach(btn => btn.addEventListener("click", () => {
+                const type = btn.dataset.rchToggle;
+                const row = document.getElementById("rch-" + type + "-" + btn.dataset.id);
+                const open = row.hidden;
+                row.hidden = !open;
+                btn.setAttribute("aria-expanded", String(open));
+                btn.textContent = (open ? "Hide " : "View ") + (type === "history" ? "History" : "Packages");
+                if (type === "history") {
+                    const content = row.querySelector("[data-rch-history-content]");
+                    if (open)
+                        history(btn.dataset.url, content);
+                    else {
+                        content.dataset.requestId = String(Number(content.dataset.requestId || 0) + 1);
+                        content.querySelectorAll("audio").forEach(a => a.pause());
+                    }
                 }
-
-                container.appendChild(item);
+            }));
+            const dialog = document.getElementById("rch-set-dialog"), form = document.getElementById("rch-set-form"), error = document.getElementById("rch-set-error");
+            let url = "";
+            let saving = false;
+            root.querySelectorAll("[data-rch-remind]").forEach(btn => btn.addEventListener("click", () => {
+                if (saving)
+                    return;
+                form.reset();
+                error.textContent = "";
+                url = btn.dataset.url;
+                document.getElementById("rch-set-name").textContent = btn.dataset.name;
+                document.getElementById("rch-set-mobile").textContent = btn.dataset.mobile || "\u2014";
+                const target = document.getElementById("rch-set-packages");
+                const source = document.getElementById("rch-packages-" + btn.dataset.id)?.querySelector("[data-rch-package-content]");
+                target.replaceChildren(...Array.from(source?.children || []).map(el => el.cloneNode(true)));
+                dialog.showModal();
+            }));
+            document.getElementById("rch-set-close").onclick = () => {
+                if (!saving)
+                    dialog.close();
+            };
+            dialog.addEventListener("cancel", e => {
+                if (saving)
+                    e.preventDefault();
             });
-
-            if (result.next_page_url) {
-
-                const more = document.createElement('button');
-
-                more.type = 'button';
-
-                more.className = 'rch-button rch-load-more';
-
-                more.textContent = 'Load Older Calls';
-
-                more.addEventListener('click', function () {
-
-                    more.disabled = true;
-
-                    loadHistory(
-                        result.next_page_url,
-                        container,
-                        true
-                    ).finally(function () {
-
-                        more.disabled = false;
+            form.addEventListener("submit", async (e) => {
+                e.preventDefault();
+                if (saving || !url)
+                    return;
+                const submit = form.querySelector("[type=submit]");
+                saving = true;
+                submit.disabled = true;
+                error.textContent = "";
+                try {
+                    const res = await fetch(url, {
+                        method: "POST",
+                        credentials: "same-origin",
+                        headers: {
+                            Accept: "application/json",
+                            "Content-Type": "application/json",
+                            "X-CSRF-TOKEN": @json(csrf_token()),
+                            "X-Requested-With": "XMLHttpRequest"
+                        },
+                        body: JSON.stringify({
+                            remind_at: form.elements.remind_at.value,
+                            message: form.elements.message.value.trim()
+                        })
                     });
-                });
-
-                container.appendChild(more);
-            }
-
-        } catch (error) {
-
-            if (
-                container.dataset.requestId !== requestId
-            ) {
-                return;
-            }
-
-            if (!append) {
-
-                container.textContent = error.message;
-
-            } else {
-
-                const message = document.createElement('div');
-
-                message.textContent = error.message;
-
-                container.appendChild(message);
-            }
-        }
-    }
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Open And Close Call History
-    |--------------------------------------------------------------------------
-    */
-
-    document.querySelectorAll(
-        '[data-rch-history]'
-    ).forEach(function (button) {
-
-        button.addEventListener('click', function () {
-
-            const id = button.dataset.rchHistory;
-
-            const row = document.getElementById(
-                'rch-history-row-' + id
-            );
-
-            const container = document.getElementById(
-                'rch-history-content-' + id
-            );
-
-            if (!row || !container) {
-                return;
-            }
-
-            if (!row.hidden) {
-
-                row.hidden = true;
-
-                button.textContent = 'View History';
-
-                button.setAttribute(
-                    'aria-expanded',
-                    'false'
-                );
-
-                container.querySelectorAll('audio')
-                    .forEach(audio => audio.pause());
-
-                return;
-            }
-
-            row.hidden = false;
-
-            button.textContent = 'Hide History';
-
-            button.setAttribute(
-                'aria-expanded',
-                'true'
-            );
-
-            loadHistory(
-                button.dataset.url,
-                container
-            );
-        });
-    });
-
-});
-
-</script>
+                    const json = await res.json().catch(() => ({}));
+                    if (!res.ok || !json.success)
+                        throw new Error(Object.values(json.errors || {}).flat().join(" ") || json.message || "Unable to save reminder (" + res.status + ").");
+                    dialog.close();
+                    const notice = node("div", json.message || "Reminder saved.", "rch-badge rch-green");
+                    notice.setAttribute("role", "status");
+                    root.prepend(notice);
+                    setTimeout(() => notice.remove(), 5000);
+                }
+                catch (e) {
+                    error.textContent = e.message;
+                }
+                finally {
+                    saving = false;
+                    submit.disabled = false;
+                }
+            });
+        })();
+    </script>
 
 @endsection
