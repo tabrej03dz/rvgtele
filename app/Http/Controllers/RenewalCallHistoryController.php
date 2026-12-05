@@ -78,7 +78,7 @@ class RenewalCallHistoryController extends Controller
     private function historyQuery(Request $request): Builder
     {
         abort_unless(
-            $request->user()->can('renewal-leads.view'),
+            $request->user()->can('leads.view'),
             403
         );
 

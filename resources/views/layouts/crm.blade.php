@@ -381,12 +381,12 @@
                     ['Simple Leads', 'simple-leads.index', 'simple-leads.*', 'leads.view', 'users'],
                 ],
                 'Workspace' => [
-                    ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'renewal-leads.view', 'calendar-clock'],
+                    ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'leads.view', 'calendar-clock'],
                     [
                         'Renewal Call History',
                         'renewal-call-history.index',
                         'renewal-call-history.*',
-                        'renewal-leads.view',
+                        'leads.view',
                         'phone-call'
                     ],
                     ['Manage Leads', 'manage.leads.index', 'manage.leads.*', 'manage.leads.view', 'contact-round'],
@@ -3532,6 +3532,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
 @if(auth()->user()?->is_active)
     @include('calling-crm.reminder-alerts')
+    @include('renewal-call-history.reminder-alerts')
 @endif
 
 </body>
