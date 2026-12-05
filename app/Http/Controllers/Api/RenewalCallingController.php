@@ -20,6 +20,21 @@ class RenewalCallingController extends Controller
 
 public function nextLead(Request $request)
 {
+    return $this->nextMatchingLead($request);
+}
+
+public function nextExpiringSoon(Request $request)
+{
+    return $this->nextMatchingLead($request, 'expiring_soon');
+}
+
+public function nextExpiredTwoMonths(Request $request)
+{
+    return $this->nextMatchingLead($request, 'expired_two_months');
+}
+
+private function nextMatchingLead(Request $request, ?string $expiryFilter = null)
+{
     $user = $request->user();
 
     /*
@@ -28,15 +43,15 @@ public function nextLead(Request $request)
     |--------------------------------------------------------------------------
     */
 
-    $validated = $request->validate([
+    $validated = $expiryFilter === null ? $request->validate([
         'status' => [
             'required',
             'string',
             'in:active,inactive',
         ],
-    ]);
+    ]) : [];
 
-    $status = $validated['status'];
+    $status = $validated['status'] ?? ($expiryFilter === 'expiring_soon' ? 'active' : 'inactive');
 
     abort_if(
         !$user->company_id,
@@ -53,6 +68,8 @@ public function nextLead(Request $request)
     $now = now('Asia/Kolkata');
 
     $today = $now->toDateString();
+    $expiryEnd = $now->copy()->addDays(30)->toDateString();
+    $expiredCutoff = $now->copy()->subMonthsNoOverflow(2)->toDateString();
 
     $dayStart = $now->copy()
         ->startOfDay()
@@ -74,7 +91,10 @@ public function nextLead(Request $request)
         $status,
         $today,
         $dayStart,
-        $dayEnd
+        $dayEnd,
+        $expiryFilter,
+        $expiryEnd,
+        $expiredCutoff
     ) {
 
         /*
@@ -120,16 +140,36 @@ public function nextLead(Request $request)
         |--------------------------------------------------------------------------
         */
 
-        if ($status === 'active') {
+        // Only packages still present in the source are eligible.
+        $availablePackages = static function ($packages) {
+            $packages->whereNull('source_removed_at')
+                ->whereNull('source_package_deleted_at');
+        };
 
+        if ($expiryFilter === 'expiring_soon') {
+            $query->whereHas('packages', function ($packages) use ($availablePackages, $today, $expiryEnd) {
+                $availablePackages($packages);
+                $packages->where('package_status', '1')
+                    ->where('start_date', '<=', $today)
+                    ->whereBetween('expiry_date', [$today, $expiryEnd]);
+            });
+        } elseif ($expiryFilter === 'expired_two_months') {
+            // The customer's latest available package must have expired
+            // at least two calendar months ago, not just an old package.
+            $query->whereHas('packages', function ($packages) use ($availablePackages, $expiredCutoff) {
+                $availablePackages($packages);
+                $packages->where('expiry_date', '<=', $expiredCutoff);
+            })->whereDoesntHave('packages', function ($packages) use ($availablePackages, $expiredCutoff) {
+                $availablePackages($packages);
+                $packages->where(function ($dates) use ($expiredCutoff) {
+                    $dates->where('expiry_date', '>', $expiredCutoff)
+                        ->orWhereNull('expiry_date');
+                });
+            });
+        } elseif ($status === 'active') {
             $query->where('customer_status', '1');
-
         } else {
-
-            $query->whereIn('customer_status', [
-                '0',
-                'inactive',
-            ]);
+            $query->whereIn('customer_status', ['0', 'inactive']);
         }
 
         /*
@@ -226,7 +266,8 @@ public function nextLead(Request $request)
 
             'packages' => function ($packages) use (
                 $status,
-                $today
+                $today,
+                $expiryFilter
             ) {
 
                 $packages
@@ -241,7 +282,7 @@ public function nextLead(Request $request)
                 |--------------------------------------------------------------------------
                 */
 
-                if ($status === 'active') {
+                if ($expiryFilter === null && $status === 'active') {
 
                     $packages
 
@@ -306,9 +347,10 @@ public function nextLead(Request $request)
             'newly_assigned' => false,
 
             'status' => $status,
+            ...($expiryFilter !== null ? ['expiry_filter' => $expiryFilter] : []),
 
             'message' =>
-                'No more '.$status.' renewal leads available.',
+                'No more '.($expiryFilter ?? $status).' renewal leads available.',
 
             'data' => null,
 
@@ -409,6 +451,7 @@ public function nextLead(Request $request)
         'newly_assigned' => $newlyAssigned,
 
         'status' => $status,
+        ...($expiryFilter !== null ? ['expiry_filter' => $expiryFilter] : []),
 
         'message' => $newlyAssigned
 
@@ -449,7 +492,11 @@ public function nextLead(Request $request)
 
             'address' => $lead->address,
 
-            'customer_status' => $status,
+            'customer_status' => $expiryFilter === null ? $status : match ((string) $lead->customer_status) {
+                '1' => 'active',
+                '0', 'inactive' => 'inactive',
+                default => $lead->customer_status,
+            },
 
             'source_customer_status' =>
                 $lead->customer_status,

@@ -55,6 +55,20 @@ Route::prefix('renewal-leads')
     Route::get('/next', 'nextLead')
         ->name('next');
 
+
+    // Packages expiring within next 30 days
+    Route::get(
+        '/next-expiring-soon',
+        'nextExpiringSoon'
+    )->name('next-expiring-soon');
+
+
+    // Customers expired at least two months ago
+    Route::get(
+        '/next-expired-two-months',
+        'nextExpiredTwoMonths'
+    )->name('next-expired-two-months');
+
         // Save renewal call history
         Route::post(
             '/{renewalLead}/call-status',
