@@ -39,6 +39,7 @@ use App\Http\Controllers\DialedCallHistoryController;
 use App\Http\Controllers\EmployeePushController;
 use App\Http\Controllers\CallHistoryReminderController;
 use App\Http\Controllers\RenewalLeadController;
+use App\Http\Controllers\RenewalCallHistoryController;
 
 
 Route::view('/', 'welcome')->name('home');
@@ -47,6 +48,40 @@ Route::get('mobile-apks/{mobileApk}/download', [MobileApkController::class, 'dow
                 ->name('mobile-apks.download');
 
 Route::middleware(['auth'])->group(function () {
+
+    /*
+    |--------------------------------------------------------------------------
+    | Renewal Call History
+    |--------------------------------------------------------------------------
+    */
+
+    Route::prefix('renewal-call-history')
+
+        ->name('renewal-call-history.')
+
+        ->middleware('permission:leads.view')
+
+        ->controller(RenewalCallHistoryController::class)
+
+        ->group(function () {
+
+            Route::get('/', 'index')
+                ->name('index');
+
+            Route::get(
+                '/history/{history}',
+                'historyDetails'
+            )
+                ->whereNumber('history')
+                ->name('history');
+
+            Route::get(
+                '/history/{history}/recording',
+                'recording'
+            )
+                ->whereNumber('history')
+                ->name('recording');
+        });
 
 
     Route::prefix('renewal-leads')

@@ -382,6 +382,13 @@
                 ],
                 'Workspace' => [
                     ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'renewal-leads.view', 'calendar-clock'],
+                    [
+                        'Renewal Call History',
+                        'renewal-call-history.index',
+                        'renewal-call-history.*',
+                        'renewal-leads.view',
+                        'phone-call'
+                    ],
                     ['Manage Leads', 'manage.leads.index', 'manage.leads.*', 'manage.leads.view', 'contact-round'],
                     ['Leads', 'leads.index', 'leads.*', 'leads.view', 'users'],
                     ['Data', 'data.index', 'data.*', 'data.view', 'database'],

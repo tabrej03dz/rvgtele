@@ -1,0 +1,943 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\RenewalCallHistory;
+use App\Models\RenewalLead;
+use App\Models\Team;
+use App\Models\User;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+
+class RenewalCallHistoryController extends Controller
+{
+    /*
+    |--------------------------------------------------------------------------
+    | Company Access
+    |--------------------------------------------------------------------------
+    */
+
+    private function companyId(Request $request): int
+    {
+        $user = $request->user();
+
+        $companyId = $user->hasRole('super_admin')
+            ? (int) config('postimage_renewals.company_id')
+            : (int) $user->company_id;
+
+        abort_if($companyId < 1, 403);
+
+        return $companyId;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Team Employee Access
+    |--------------------------------------------------------------------------
+    */
+
+    private function visibleUserIds(Request $request): ?array
+    {
+        $user = $request->user();
+
+        if ($user->hasAnyRole([
+            'super_admin',
+            'owner',
+            'admin',
+        ])) {
+            return null;
+        }
+
+        $teamIds = Team::query()
+            ->where('company_id', $user->company_id)
+            ->where('leader_id', $user->id)
+            ->where('is_active', true)
+            ->select('id');
+
+        $memberIds = User::query()
+            ->where('company_id', $user->company_id)
+            ->whereIn('team_id', $teamIds)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return array_values(array_unique(array_merge(
+            [(int) $user->id],
+            $memberIds
+        )));
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Authorized Call History
+    |--------------------------------------------------------------------------
+    */
+
+    private function historyQuery(Request $request): Builder
+    {
+        abort_unless(
+            $request->user()->can('renewal-leads.view'),
+            403
+        );
+
+        abort_unless($request->user()->is_active, 403);
+
+        $query = RenewalCallHistory::query()
+            ->where(
+                'renewal_call_histories.company_id',
+                $this->companyId($request)
+            );
+
+        $visibleUserIds = $this->visibleUserIds($request);
+
+        if ($visibleUserIds !== null) {
+
+            $query->whereIn(
+                'renewal_call_histories.user_id',
+                $visibleUserIds
+            );
+        }
+
+        return $query;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Calling Overview Count
+    |--------------------------------------------------------------------------
+    */
+
+    private function overview(Builder $query): array
+    {
+        $counts = (clone $query)
+            ->selectRaw('call_status, COUNT(*) AS total')
+            ->groupBy('call_status')
+            ->pluck('total', 'call_status');
+
+        return [
+
+            'total' => (int) $counts->sum(),
+
+            'demo_sent' => (int) $counts->get(
+                'demo_sent',
+                0
+            ),
+
+            'interested' => (int) $counts->get(
+                'interested',
+                0
+            ),
+
+            'not_interested' => (int) $counts->get(
+                'not_interested',
+                0
+            ),
+
+            'not_answered' => (int) $counts->only([
+                'not_answered',
+                'not_answer',
+                'no_answer',
+            ])->sum(),
+
+            'missed' => (clone $query)
+                ->where(function (Builder $calls) {
+
+                    $calls->where('call_type', 'missed')
+                        ->orWhere('call_status', 'missed');
+                })
+                ->count(),
+        ];
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Actual Call Date Filter
+    |--------------------------------------------------------------------------
+    */
+
+    private function withinDates(
+        Builder $query,
+        CarbonImmutable $start,
+        CarbonImmutable $end
+    ): void {
+
+        $query->whereRaw(
+            'COALESCE(
+                renewal_call_histories.call_at,
+                renewal_call_histories.created_at
+            ) >= ?',
+            [$start]
+        );
+
+        $query->whereRaw(
+            'COALESCE(
+                renewal_call_histories.call_at,
+                renewal_call_histories.created_at
+            ) < ?',
+            [$end]
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Renewal Call History Page
+    |--------------------------------------------------------------------------
+    */
+
+    public function index(Request $request)
+    {
+        $filters = $request->validate([
+
+            'search' => 'nullable|string|max:255',
+
+            'user_id' => 'nullable|integer|min:1',
+
+            'renewal_lead_id' => 'nullable|integer|min:1',
+
+            'status' => 'nullable|string|max:100',
+
+            'customer_status' => 'nullable|in:active,inactive',
+
+            'package' => 'nullable|in:expiring_soon,expired_two_months',
+
+            'direction' => 'nullable|in:incoming,outgoing',
+
+            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected',
+
+            'date_range' => 'nullable|in:all,today,yesterday,last_7_days,last_30_days,custom',
+
+            'date_from' => [
+                'exclude_unless:date_range,custom',
+                'required',
+                'date_format:Y-m-d',
+            ],
+
+            'date_to' => [
+                'exclude_unless:date_range,custom',
+                'required',
+                'date_format:Y-m-d',
+                'after_or_equal:date_from',
+            ],
+
+            'per_page' => 'nullable|integer|min:1|max:500',
+        ]);
+
+        $user = $request->user();
+
+        $companyId = $this->companyId($request);
+
+        $visibleUserIds = $this->visibleUserIds($request);
+
+        $canFilterEmployees = $visibleUserIds === null
+            || count($visibleUserIds) > 1;
+
+        $search = trim($filters['search'] ?? '');
+
+        $selectedStatus = $filters['status'] ?? '';
+
+        $dateRange = $filters['date_range'] ?? 'all';
+
+        $customerStatus = $filters['customer_status'] ?? '';
+
+        $packageFilter = $filters['package'] ?? '';
+
+        $perPage = (int) ($filters['per_page'] ?? 50);
+
+        $selectedUserId = $canFilterEmployees
+            ? (
+                isset($filters['user_id'])
+                    ? (int) $filters['user_id']
+                    : null
+            )
+            : (int) $user->id;
+
+        $reportTimezone = 'Asia/Kolkata';
+
+        $storageTimezone = config('app.timezone', 'UTC');
+
+        /*
+        |--------------------------------------------------------------------------
+        | Security Check
+        |--------------------------------------------------------------------------
+        */
+
+        if (
+            $visibleUserIds !== null
+            && isset($filters['user_id'])
+        ) {
+
+            abort_unless(
+                in_array(
+                    (int) $filters['user_id'],
+                    $visibleUserIds,
+                    true
+                ),
+                403
+            );
+        }
+
+        if ($selectedUserId !== null) {
+
+            abort_unless(
+                User::query()
+                    ->where('company_id', $companyId)
+                    ->whereKey($selectedUserId)
+                    ->exists()
+                || (
+                    $user->hasRole('super_admin')
+                    && $selectedUserId === (int) $user->id
+                ),
+                403
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Base Call History Query
+        |--------------------------------------------------------------------------
+        */
+
+        $baseQuery = $this->historyQuery($request);
+
+        $users = collect();
+
+        if ($canFilterEmployees) {
+
+            $users = User::query()
+                ->whereIn(
+                    'id',
+                    (clone $baseQuery)
+                        ->whereNotNull('user_id')
+                        ->select('user_id')
+                )
+                ->orderBy('name')
+                ->get(['id', 'name']);
+        }
+
+        if ($selectedUserId !== null) {
+
+            $baseQuery->where(
+                'renewal_call_histories.user_id',
+                $selectedUserId
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Date Calculation
+        |--------------------------------------------------------------------------
+        */
+
+        $today = CarbonImmutable::now(
+            $reportTimezone
+        )->startOfDay();
+
+        $tomorrow = $today->addDay();
+
+        $expiryEnd = $today->addDays(30);
+
+        $expiredCutoff = $today->subMonthsNoOverflow(2);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Active / Inactive Customer Filter
+        |--------------------------------------------------------------------------
+        */
+
+        if ($customerStatus !== '') {
+
+            $baseQuery->whereHas(
+                'renewalLead',
+                function (Builder $lead) use ($customerStatus) {
+
+                    if ($customerStatus === 'active') {
+
+                        $lead->where('customer_status', '1');
+
+                    } else {
+
+                        $lead->whereIn(
+                            'customer_status',
+                            ['0', 'inactive']
+                        );
+                    }
+                }
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Package Expiry Filter
+        |--------------------------------------------------------------------------
+        */
+
+        if ($packageFilter === 'expiring_soon') {
+
+            $baseQuery->whereHas(
+                'renewalLead.packages',
+                function (Builder $packages) use (
+                    $today,
+                    $expiryEnd
+                ) {
+
+                    $packages
+                        ->whereNull('source_removed_at')
+                        ->whereNull('source_package_deleted_at')
+                        ->where('package_status', '1')
+                        ->where(
+                            'start_date',
+                            '<=',
+                            $today->toDateString()
+                        )
+                        ->whereBetween('expiry_date', [
+                            $today->toDateString(),
+                            $expiryEnd->toDateString(),
+                        ]);
+                }
+            );
+        }
+
+        if ($packageFilter === 'expired_two_months') {
+
+            $baseQuery->whereHas(
+                'renewalLead',
+                function (Builder $lead) use ($expiredCutoff) {
+
+                    $lead->whereHas(
+                        'packages',
+                        function (Builder $packages) use ($expiredCutoff) {
+
+                            $packages
+                                ->whereNull('source_removed_at')
+                                ->whereNull('source_package_deleted_at')
+                                ->where(
+                                    'expiry_date',
+                                    '<=',
+                                    $expiredCutoff->toDateString()
+                                );
+                        }
+                    )->whereDoesntHave(
+                        'packages',
+                        function (Builder $packages) use ($expiredCutoff) {
+
+                            $packages
+                                ->whereNull('source_removed_at')
+                                ->whereNull('source_package_deleted_at')
+                                ->where(function (Builder $dates) use ($expiredCutoff) {
+
+                                    $dates->whereNull('expiry_date')
+                                        ->orWhere(
+                                            'expiry_date',
+                                            '>',
+                                            $expiredCutoff->toDateString()
+                                        );
+                                });
+                        }
+                    );
+                }
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Today And Overall Counts
+        |--------------------------------------------------------------------------
+        */
+
+        $todayQuery = clone $baseQuery;
+
+        $this->withinDates(
+            $todayQuery,
+            $today->setTimezone($storageTimezone),
+            $tomorrow->setTimezone($storageTimezone)
+        );
+
+        $todayOverview = $this->overview($todayQuery);
+
+        $overallOverview = $this->overview($baseQuery);
+
+        $statuses = (clone $baseQuery)
+            ->whereNotNull('call_status')
+            ->distinct()
+            ->orderBy('call_status')
+            ->pluck('call_status')
+            ->map(fn ($status) => in_array(
+                $status,
+                ['not_answer', 'no_answer'],
+                true
+            ) ? 'not_answered' : $status)
+            ->unique()
+            ->values();
+
+        /*
+        |--------------------------------------------------------------------------
+        | Report Filters
+        |--------------------------------------------------------------------------
+        */
+
+        $query = clone $baseQuery;
+
+        if (!empty($filters['renewal_lead_id'])) {
+
+            $query->where(
+                'renewal_call_histories.renewal_lead_id',
+                $filters['renewal_lead_id']
+            );
+        }
+
+        if ($search !== '') {
+
+            $term = "%{$search}%";
+
+            $query->where(
+                function (Builder $calls) use ($term, $search) {
+
+                    $calls->where('mobile', 'like', $term)
+
+                        ->orWhereHas(
+                            'renewalLead',
+                            function (Builder $lead) use ($term) {
+
+                                $lead->where('name', 'like', $term)
+                                    ->orWhere('business_name', 'like', $term)
+                                    ->orWhere('phone', 'like', $term)
+                                    ->orWhere('phone1', 'like', $term)
+                                    ->orWhere('change_number', 'like', $term);
+                            }
+                        )
+
+                        ->orWhereHas(
+                            'user',
+                            fn (Builder $employee) =>
+                                $employee->where('name', 'like', $term)
+                        );
+
+                    if (ctype_digit($search)) {
+
+                        $calls->orWhere(
+                            'renewal_lead_id',
+                            (int) $search
+                        );
+                    }
+                }
+            );
+        }
+
+        if ($selectedStatus === 'not_answered') {
+
+            $query->whereIn('call_status', [
+                'not_answered',
+                'not_answer',
+                'no_answer',
+            ]);
+
+        } elseif ($selectedStatus !== '') {
+
+            $query->where(
+                'call_status',
+                $selectedStatus
+            );
+        }
+
+        if (!empty($filters['direction'])) {
+
+            $query->where(
+                'direction',
+                $filters['direction']
+            );
+        }
+
+        if (!empty($filters['call_type'])) {
+
+            if ($filters['call_type'] === 'missed') {
+
+                $query->where(function (Builder $calls) {
+
+                    $calls->where('call_type', 'missed')
+                        ->orWhere('call_status', 'missed');
+                });
+
+            } else {
+
+                $query->where(
+                    'call_type',
+                    $filters['call_type']
+                );
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Date Range
+        |--------------------------------------------------------------------------
+        */
+
+        $dates = match ($dateRange) {
+
+            'today' => [
+                $today,
+                $tomorrow,
+            ],
+
+            'yesterday' => [
+                $today->subDay(),
+                $today,
+            ],
+
+            'last_7_days' => [
+                $today->subDays(6),
+                $tomorrow,
+            ],
+
+            'last_30_days' => [
+                $today->subDays(29),
+                $tomorrow,
+            ],
+
+            'custom' => [
+
+                CarbonImmutable::parse(
+                    $filters['date_from'],
+                    $reportTimezone
+                )->startOfDay(),
+
+                CarbonImmutable::parse(
+                    $filters['date_to'],
+                    $reportTimezone
+                )->startOfDay()->addDay(),
+            ],
+
+            default => null,
+        };
+
+        if ($dates !== null) {
+
+            $this->withinDates(
+                $query,
+                $dates[0]->setTimezone($storageTimezone),
+                $dates[1]->setTimezone($storageTimezone)
+            );
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Latest Call Status Independent Of Date And Status Filter
+        |--------------------------------------------------------------------------
+        */
+
+        $latestHistory = RenewalCallHistory::query()
+
+            ->from('renewal_call_histories as latest_history')
+
+            ->whereColumn(
+                'latest_history.renewal_lead_id',
+                'renewal_call_histories.renewal_lead_id'
+            )
+
+            ->whereColumn(
+                'latest_history.company_id',
+                'renewal_call_histories.company_id'
+            )
+
+            ->when(
+                $visibleUserIds !== null,
+                fn (Builder $latest) => $latest->whereIn(
+                    'latest_history.user_id',
+                    $visibleUserIds
+                )
+            )
+
+            ->orderByRaw(
+                'COALESCE(
+                    latest_history.call_at,
+                    latest_history.created_at
+                ) DESC'
+            )
+
+            ->orderByDesc('latest_history.id')
+
+            ->limit(1);
+
+        $query->select('renewal_call_histories.*')
+
+            ->addSelect([
+
+                'latest_call_status' => (clone $latestHistory)
+                    ->select('latest_history.call_status'),
+
+                'latest_call_type' => (clone $latestHistory)
+                    ->select('latest_history.call_type'),
+            ]);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Load Customer And All Packages
+        |--------------------------------------------------------------------------
+        */
+
+        $query->with([
+
+            'user:id,name',
+
+            'renewalLead' => function ($lead) use (
+                $visibleUserIds,
+                $companyId
+            ) {
+
+                $lead->withCount([
+
+                    'callHistories' => function ($calls) use (
+                        $visibleUserIds,
+                        $companyId
+                    ) {
+
+                        $calls->where(
+                            'company_id',
+                            $companyId
+                        );
+
+                        if ($visibleUserIds !== null) {
+
+                            $calls->whereIn(
+                                'user_id',
+                                $visibleUserIds
+                            );
+                        }
+                    },
+                ]);
+
+                $lead->with([
+
+                    'packages' => function ($packages) {
+
+                        $packages
+                            ->whereNull('source_removed_at')
+                            ->whereNull('source_package_deleted_at')
+                            ->orderByDesc('expiry_date')
+                            ->orderByDesc('id');
+                    },
+                ]);
+            },
+        ]);
+
+        $histories = $query
+
+            ->orderByRaw(
+                'COALESCE(
+                    renewal_call_histories.call_at,
+                    renewal_call_histories.created_at
+                ) DESC'
+            )
+
+            ->orderByDesc('renewal_call_histories.id')
+
+            ->paginate($perPage)
+
+            ->withQueryString();
+
+        $cardFilters = array_filter([
+
+            'user_id' => $canFilterEmployees
+                ? $selectedUserId
+                : null,
+
+            'customer_status' => $customerStatus,
+
+            'package' => $packageFilter,
+
+            'per_page' => $perPage,
+
+        ], fn ($value) => $value !== null && $value !== '');
+
+        return view('renewal-call-history.index', compact(
+
+            'histories',
+
+            'users',
+
+            'statuses',
+
+            'search',
+
+            'selectedStatus',
+
+            'selectedUserId',
+
+            'canFilterEmployees',
+
+            'customerStatus',
+
+            'packageFilter',
+
+            'dateRange',
+
+            'perPage',
+
+            'filters',
+
+            'today',
+
+            'reportTimezone',
+
+            'todayOverview',
+
+            'overallOverview',
+
+            'cardFilters'
+        ));
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | View Renewal Customer Call History
+    |--------------------------------------------------------------------------
+    */
+
+    public function historyDetails(
+        Request $request,
+        int $history
+    ) {
+
+        $query = $this->historyQuery($request);
+
+        $anchor = (clone $query)->findOrFail($history);
+
+        if ($anchor->renewal_lead_id) {
+
+            $query->where(
+                'renewal_lead_id',
+                $anchor->renewal_lead_id
+            );
+
+        } else {
+
+            $query->whereKey($anchor->id);
+        }
+
+        $histories = $query
+
+            ->with('user:id,name')
+
+            ->orderByRaw(
+                'COALESCE(call_at, created_at) DESC'
+            )
+
+            ->orderByDesc('id')
+
+            ->paginate(50);
+
+        $histories->through(
+            fn (RenewalCallHistory $call) => [
+
+                'id' => $call->id,
+
+                'employee' => $call->user?->name
+                    ?? 'Unknown User',
+
+                'mobile' => $call->mobile,
+
+                'call_status' => $call->call_status,
+
+                'direction' => $call->direction,
+
+                'call_type' => $call->call_type,
+
+                'duration' => $call->call_duration,
+
+                'remarks' => $call->remarks,
+
+                'date' => (
+                    $call->call_at ?? $call->created_at
+                )?->copy()
+                    ->setTimezone('Asia/Kolkata')
+                    ->format('d M Y, h:i:s A'),
+
+                'recording_url' => $call->recording
+                    ? route('renewal-call-history.recording', [
+                        'history' => $call->id,
+                    ])
+                    : null,
+            ]
+        );
+
+        return response()
+            ->json($histories)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Play Renewal Call Recording
+    |--------------------------------------------------------------------------
+    */
+
+    public function recording(
+        Request $request,
+        int $history
+    ) {
+
+        $call = $this->historyQuery($request)
+            ->findOrFail($history);
+
+        $path = (string) $call->recording;
+
+        abort_unless(
+
+            str_starts_with(
+                $path,
+                'renewal_call_recordings/'
+            )
+
+            && !str_contains($path, '..')
+
+            && !str_contains($path, '\\')
+
+            && !str_contains($path, ':'),
+
+            404
+        );
+
+        $disk = Storage::disk('local');
+
+        abort_unless($disk->exists($path), 404);
+
+        $mime = match (
+            strtolower(pathinfo(
+                $path,
+                PATHINFO_EXTENSION
+            ))
+        ) {
+
+            'mp3' => 'audio/mpeg',
+
+            'm4a' => 'audio/mp4',
+
+            'mp4' => 'audio/mp4',
+
+            'wav' => 'audio/wav',
+
+            'ogg' => 'audio/ogg',
+
+            'webm' => 'audio/webm',
+
+            '3gp' => 'audio/3gpp',
+
+            'amr' => 'audio/amr',
+
+            default => 'application/octet-stream',
+        };
+
+        return response()->file(
+            $disk->path($path),
+            [
+                'Content-Type' => $mime,
+
+                'Cache-Control' => 'private, no-store',
+
+                'X-Content-Type-Options' => 'nosniff',
+            ]
+        );
+    }
+}
