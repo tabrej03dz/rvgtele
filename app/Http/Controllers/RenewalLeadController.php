@@ -17,12 +17,14 @@ class RenewalLeadController extends Controller
         $filters = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
             'package' => ['nullable', 'in:expiring_soon'],
+            'customer_status' => ['nullable', 'in:active,inactive'],
             'assignment' => ['nullable', 'in:assigned,unassigned'],
             'employee_id' => ['nullable', 'integer'],
         ]);
 
         $search = trim($filters['q'] ?? '');
         $packageFilter = $filters['package'] ?? '';
+        $customerStatusFilter = $filters['customer_status'] ?? '';
         $today = today();
 
         $canAssign = $this->canAssign($request);
@@ -49,6 +51,12 @@ class RenewalLeadController extends Controller
                     ->orWhereLike('phone1', $match)
                     ->orWhereLike('change_number', $match);
             });
+        }
+
+        if ($customerStatusFilter === 'active') {
+            $query->where('customer_status', '1');
+        } elseif ($customerStatusFilter === 'inactive') {
+            $query->whereIn('customer_status', ['0', 'inactive']);
         }
 
         if ($packageFilter === 'expiring_soon') {
@@ -107,6 +115,7 @@ class RenewalLeadController extends Controller
             'leads',
             'search',
             'packageFilter',
+            'customerStatusFilter',
             'employees',
             'canAssign'
         ));

@@ -91,6 +91,18 @@
 
         </div>
 
+        <div>
+            <label class="block text-xs text-slate-500">
+                Customer Status
+            </label>
+            <select name="customer_status"
+                class="rounded-md border px-3 py-2 text-sm">
+                <option value="" @selected($customerStatusFilter === '')>All Statuses</option>
+                <option value="active" @selected($customerStatusFilter === 'active')>Active</option>
+                <option value="inactive" @selected($customerStatusFilter === 'inactive')>Inactive</option>
+            </select>
+        </div>
+
         @if($canAssign)
 
             <div>
@@ -353,56 +365,7 @@
 
                         <td class="px-3 py-2">
 
-                            @if($canAssign)
-
-                                <form
-                                    method="POST"
-                                    action="{{ route('renewal-leads.assign', $lead->id) }}"
-                                    class="flex items-center gap-1"
-                                >
-
-                                    @csrf
-
-                                    <select
-                                        name="assigned_to"
-                                        required
-                                        class="max-w-36 rounded border px-2 py-1.5 text-xs"
-                                    >
-
-                                        <option value="">
-                                            Select Employee
-                                        </option>
-
-                                        @foreach($employees as $employee)
-
-                                            <option
-                                                value="{{ $employee->id }}"
-                                                @selected($lead->assigned_to == $employee->id)
-                                            >
-
-                                                {{ $employee->name }}
-
-                                            </option>
-
-                                        @endforeach
-
-                                    </select>
-
-                                    <button
-                                        class="rounded bg-blue-600 px-2 py-1.5 text-white"
-                                    >
-
-                                        {{ $lead->assigned_to ? 'Reassign' : 'Assign' }}
-
-                                    </button>
-
-                                </form>
-
-                            @else
-
-                                {{ $lead->assignedUser?->name ?? 'Unassigned' }}
-
-                            @endif
+                            {{ $lead->assignedUser?->name ?? 'Unassigned' }}
 
                         </td>
 
