@@ -790,7 +790,7 @@
 
                 {{-- Employee --}}
 
-                @if($isSuperAdmin)
+                @if($canFilterEmployees)
 
                     <div class="cr-field">
 

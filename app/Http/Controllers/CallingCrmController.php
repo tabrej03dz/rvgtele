@@ -6,6 +6,7 @@ use App\Exports\CallingCrmLeadsExport;
 use App\Models\CallHistory;
 use App\Models\Category;
 use App\Models\Lead;
+use App\Models\Team;
 use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,6 +34,8 @@ class CallingCrmController extends Controller
         abort_unless($user->can('calling-crm.view'), 403);
 
         $isSuperAdmin = $user->hasRole('super_admin');
+        $visibleUserIds = $isSuperAdmin ? null : $this->visibleUserIds($user);
+        $canFilterEmployees = $isSuperAdmin || count($visibleUserIds) > 1;
 
         $reportTimezone = 'Asia/Kolkata';
 
@@ -102,9 +105,13 @@ class CallingCrmController extends Controller
             $filters['per_page'] ?? self::DEFAULT_PER_PAGE
         );
 
-        $selectedUserId = $isSuperAdmin
-            ? ($filters['user_id'] ?? null)
-            : $user->id;
+        $selectedUserId = $canFilterEmployees
+            ? (isset($filters['user_id']) ? (int) $filters['user_id'] : null)
+            : (int) $user->id;
+
+        if (!$isSuperAdmin && isset($filters['user_id'])) {
+            abort_unless(in_array((int) $filters['user_id'], $visibleUserIds, true), 403);
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -154,10 +161,7 @@ class CallingCrmController extends Controller
 
         if (!$isSuperAdmin) {
 
-            $baseQuery->where(
-                'call_histories.user_id',
-                $user->id
-            );
+            $baseQuery->whereIn('call_histories.user_id', $visibleUserIds);
         }
 
         /*
@@ -168,7 +172,7 @@ class CallingCrmController extends Controller
 
         $users = collect();
 
-        if ($isSuperAdmin) {
+        if ($canFilterEmployees) {
 
             $users = User::query()
                 ->whereIn(
@@ -524,10 +528,14 @@ class CallingCrmController extends Controller
 
         $query->with([
 
-            'lead' => function ($leadQuery) {
+            'lead' => function ($leadQuery) use ($visibleUserIds) {
 
                 $leadQuery->withTrashed()
-                    ->withCount('callHistories')
+                    ->withCount(['callHistories' => function ($calls) use ($visibleUserIds) {
+                        if ($visibleUserIds !== null) {
+                            $calls->whereIn('call_histories.user_id', $visibleUserIds);
+                        }
+                    }])
                     ->with('leadCategory:id,name');
             },
 
@@ -551,8 +559,8 @@ class CallingCrmController extends Controller
         $latestHistory = CallHistory::query()
             ->from('call_histories as latest_history')
             ->whereColumn('latest_history.lead_id', 'call_histories.lead_id')
-            ->when(!$isSuperAdmin, function (Builder $latest) use ($user) {
-                $latest->where('latest_history.user_id', $user->id);
+            ->when(!$isSuperAdmin, function (Builder $latest) use ($visibleUserIds) {
+                $latest->whereIn('latest_history.user_id', $visibleUserIds);
             })
             ->orderByRaw('COALESCE(latest_history.call_at, latest_history.created_at) DESC')
             ->orderByDesc('latest_history.id')
@@ -583,7 +591,7 @@ class CallingCrmController extends Controller
             $cardFilters['category'] = $categoryId;
         }
 
-        if ($isSuperAdmin && $selectedUserId !== null) {
+        if ($canFilterEmployees && $selectedUserId !== null) {
 
             $cardFilters['user_id'] = $selectedUserId;
         }
@@ -601,6 +609,8 @@ class CallingCrmController extends Controller
             'users' => $users,
 
             'isSuperAdmin' => $isSuperAdmin,
+
+            'canFilterEmployees' => $canFilterEmployees,
 
             'selectedUserId' => $selectedUserId,
 
@@ -651,12 +661,37 @@ class CallingCrmController extends Controller
         });
     }
 
+    /** User IDs allowed by actual team leadership, not merely a role name. */
+    private function visibleUserIds(User $user): array
+    {
+        $ids = [(int) $user->id];
+
+        if (!$user->company_id) {
+            return $ids;
+        }
+
+        $teamIds = Team::query()
+            ->where('company_id', $user->company_id)
+            ->where('leader_id', $user->id)
+            ->where('is_active', true)
+            ->select('id');
+
+        $memberIds = User::query()
+            ->where('company_id', $user->company_id)
+            ->whereIn('team_id', $teamIds)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return array_values(array_unique(array_merge($ids, $memberIds)));
+    }
+
     private function visibleHistory(Request $request): Builder
     {
         abort_unless($request->user()->can('calling-crm.view'), 403);
         $query = CallHistory::query();
         if (!$request->user()->hasRole('super_admin')) {
-            $query->where('user_id', $request->user()->id);
+            $query->whereIn('call_histories.user_id', $this->visibleUserIds($request->user()));
         }
         return $query;
     }
