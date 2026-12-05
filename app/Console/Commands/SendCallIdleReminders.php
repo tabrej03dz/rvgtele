@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 use App\Services\CallingReminderMessages;
+use App\Services\EmployeePushAudit;
 
 class SendCallIdleReminders extends Command
 {
@@ -467,7 +468,10 @@ class SendCallIdleReminders extends Command
         CarbonImmutable $now,
         array $guard,
     ): void {
-        $id = DB::table('employee_push_notifications')->insertGetId([
+
+        $id = DB::table(
+            'employee_push_notifications'
+        )->insertGetId([
             'created_by' => null,
             'message' => $message,
             'created_at' => $now,
@@ -479,18 +483,53 @@ class SendCallIdleReminders extends Command
             'user_id' => $userId,
         ]);
 
+        /*
+        |--------------------------------------------------------------------------
+        | Send Super Admin Copy
+        |--------------------------------------------------------------------------
+        |
+        | Admin notification does not depend on employee
+        | Firebase delivery or admin attendance.
+        |
+        */
+
+        app(EmployeePushAudit::class)->record(
+            (int) $id,
+            $userId,
+            $message,
+            false
+        );
+
+        /*
+        |--------------------------------------------------------------------------
+        | Existing Employee Notification
+        |--------------------------------------------------------------------------
+        */
+
         $deviceIds = DeviceToken::query()
             ->where('user_id', $userId)
-            ->whereIn('platform', ['android', 'ios'])
+            ->whereIn('platform', [
+                'android',
+                'ios',
+            ])
             ->whereNotNull('token')
             ->where('token', '<>', '')
             ->pluck('id');
 
         foreach ($deviceIds as $deviceId) {
-            $job = new SendEmployeePush((int) $id, (int) $deviceId, $userId);
+
+            $job = new SendEmployeePush(
+                (int) $id,
+                (int) $deviceId,
+                $userId
+            );
+
             $job->activityGuard = $guard;
 
-            Bus::dispatch($job->onConnection('database')->beforeCommit());
+            Bus::dispatch(
+                $job->onConnection('database')
+                    ->beforeCommit()
+            );
         }
     }
 }

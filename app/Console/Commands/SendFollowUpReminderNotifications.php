@@ -10,7 +10,8 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 use App\Models\User;
-
+use Illuminate\Support\Facades\DB;
+use App\Services\EmployeePushAudit;
 
 
 
@@ -519,6 +520,108 @@ private function sendReminder(
     | केवल lead assigned user के registered devices पर जाएगा।
     |
     */
+
+    /*
+    |--------------------------------------------------------------------------
+    | Super Admin Follow-up Notification
+    |--------------------------------------------------------------------------
+    |
+    | Independent from Employee Firebase delivery.
+    | No HRMS ID or attendance validation.
+    |
+    */
+
+    DB::transaction(function () use (
+        $freshFollowUp,
+        $recipientUserId,
+        $title,
+        $body
+    ): void {
+
+        $adminIds = app(EmployeePushAudit::class)
+            ->adminIds((int) $recipientUserId);
+
+        if ($adminIds->isEmpty()) {
+            return;
+        }
+
+        $claimed = DB::table('follow_ups')
+            ->where('id', $freshFollowUp->id)
+            ->whereNull('admin_reminder_notified_at')
+            ->update([
+                'admin_reminder_notified_at' => now(),
+            ]);
+
+        if ($claimed === 0) {
+            return;
+        }
+
+        $employeeName = User::query()
+            ->whereKey($recipientUserId)
+            ->value('name') ?? 'Employee';
+
+        $now = now();
+
+        $adminNotificationId = DB::table(
+            'employee_push_notifications'
+        )->insertGetId([
+
+            'created_by' => null,
+
+            'is_admin_copy' => true,
+
+            'message' =>
+                "{$title}\n\n"
+                . "Assigned Employee: {$employeeName}\n\n"
+                . $body,
+
+            'created_at' => $now,
+
+            'updated_at' => $now,
+        ]);
+
+        DB::table('employee_push_recipients')->insert(
+
+            $adminIds->map(fn ($adminId) => [
+
+                'notification_id' =>
+                    $adminNotificationId,
+
+                'user_id' => $adminId,
+
+            ])->all()
+        );
+
+        $devices = \App\Models\DeviceToken::query()
+            ->whereIn('user_id', $adminIds)
+            ->whereIn('platform', ['android', 'ios'])
+            ->whereNotNull('token')
+            ->where('token', '<>', '')
+            ->get(['id', 'user_id']);
+
+        foreach ($devices as $device) {
+
+            $job = new \App\Jobs\SendEmployeePush(
+                notificationId:
+                    (int) $adminNotificationId,
+
+                deviceId:
+                    (int) $device->id,
+
+                userId:
+                    (int) $device->user_id,
+            );
+
+            $job->tries = 3;
+
+            dispatch(
+                $job->onConnection('database')
+                    ->onQueue('notifications')
+                    ->afterCommit()
+            );
+        }
+
+    }, 3);
 
     $result = $firebase->sendToUser(
         userId: $recipientUserId,

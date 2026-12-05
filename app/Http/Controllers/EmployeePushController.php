@@ -220,6 +220,45 @@ class EmployeePushController extends Controller
             throw $exception;
         }
 
+        /*
+        |--------------------------------------------------------------------------
+        | Send Notification Copy To All Active Super Admins
+        |--------------------------------------------------------------------------
+        */
+
+        $audit = app(EmployeePushAudit::class);
+
+        $adminBody = $message !== ''
+            ? $message
+            : match (true) {
+
+                filled($attachments['image'] ?? null)
+                && filled($attachments['video'] ?? null)
+                    => 'New image and video. Tap to open.',
+
+                filled($attachments['video'] ?? null)
+                    => 'New video. Tap to open.',
+
+                default
+                    => 'New image. Tap to open.',
+            };
+
+        $recipientIds = DB::table(
+            'employee_push_recipients'
+        )
+            ->where('notification_id', $id)
+            ->pluck('user_id');
+
+        foreach ($recipientIds as $recipientId) {
+
+            $audit->record(
+                (int) $id,
+                (int) $recipientId,
+                $adminBody,
+                false
+            );
+        }
+
        $delivery = $this->sendPushesDirectly($id, $message, $attachments);
 
         if ($delivery['devices'] === 0) {

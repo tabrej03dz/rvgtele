@@ -65,6 +65,20 @@ class PublishCallHistoryReminders
                 'user_id' => $reminder->user_id,
             ]);
 
+            /*
+            |--------------------------------------------------------------------------
+            | Notify All Active Super Admins
+            |--------------------------------------------------------------------------
+            */
+
+            app(EmployeePushAudit::class)->record(
+                (int) $notificationId,
+                (int) $reminder->user_id,
+                "Call reminder · {$reminder->lead_name}"
+                    . "\n\n{$reminder->message}",
+                false
+            );
+
             $deviceIds = DeviceToken::query()
                 ->where('user_id', $reminder->user_id)
                 ->whereIn('platform', ['android', 'ios'])

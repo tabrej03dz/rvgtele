@@ -70,22 +70,36 @@ class SendEmployeePush implements ShouldQueue
             };
         }
 
-        if ($isAdminCopy) {
-            $isActiveAdmin = User::role('super_admin')
-                ->whereKey($this->userId)
-                ->where('users.is_active', 1)
-                ->exists();
+        $isSuperAdmin = User::role('super_admin')
+            ->whereKey($this->userId)
+            ->where('users.is_active', 1)
+            ->exists();
 
-            if (!$isActiveAdmin) {
+        /*
+        |--------------------------------------------------------------------------
+        | Notification Recipient Validation
+        |--------------------------------------------------------------------------
+        |
+        | Super Admin does not require HRMS ID or working status.
+        | Normal employees must pass existing attendance checks.
+        |
+        */
+
+        if ($isAdminCopy && !$isSuperAdmin) {
+            return;
+        }
+
+        if (!$isSuperAdmin) {
+            if (!$this->employeeCanReceive($attendance, $activity)) {
                 return;
             }
-        } elseif (!$this->employeeCanReceive($attendance, $activity)) {
-            return;
         }
 
         $result = $firebase->sendToToken(
             deviceToken: $device->token,
-            title: $isAdminCopy ? 'TeleCRM · Employee Notification Sent' : 'TeleCRM',
+            title: $isAdminCopy
+                ? 'TeleCRM · Employee Notification'
+                : 'TeleCRM',
             body: $body,
             data: [
                 'type' => 'employee_notification',
@@ -96,9 +110,13 @@ class SendEmployeePush implements ShouldQueue
         );
 
         if ($result['success'] ?? false) {
-            if (!$isAdminCopy) {
-                $audit->record($this->notificationId, $this->userId, $body);
-            }
+            if (!$isAdminCopy && !$isSuperAdmin) {
+            $audit->record(
+                $this->notificationId,
+                $this->userId,
+                $body
+            );
+        }
 
             return;
         }
