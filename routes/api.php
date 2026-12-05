@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\FollowUpApiController;
 use App\Http\Controllers\Api\CallDispositionApiController;
 use App\Http\Controllers\Api\CallingCrmController;
 use App\Http\Controllers\Api\RenewalCallingController;
+use App\Http\Controllers\Api\RenewalCallReminderController;
 use App\Http\Controllers\Api\CallingSettingController;
 use App\Http\Controllers\Api\DemoCityController;
 use App\Http\Controllers\Api\DeviceCallLogController;
@@ -35,39 +36,81 @@ Route::post(
 Route::middleware('auth:sanctum')->group(function () {
 
 
+    /*
+    |--------------------------------------------------------------------------
+    | Renewal Call Reminder APIs
+    |--------------------------------------------------------------------------
+    */
+
+    Route::prefix('renewal-leads')
+        ->name('api.renewal-leads.reminders.')
+        ->controller(RenewalCallReminderController::class)
+        ->group(function () {
+
+            // Get due reminders
+            Route::get(
+                '/reminders/due',
+                'due'
+            )->name('due');
+
+            // Dismiss reminder
+            Route::post(
+                '/reminders/{reminder}/dismiss',
+                'dismiss'
+            )
+                ->whereNumber('reminder')
+                ->name('dismiss');
+
+            // Set reminder
+            Route::post(
+                '/{renewalLead}/reminders',
+                'store'
+            )
+                ->whereNumber('renewalLead')
+                ->name('store');
+
+            // Get customer reminder history
+            Route::get(
+                '/{renewalLead}/reminders',
+                'index'
+            )
+                ->whereNumber('renewalLead')
+                ->name('index');
+        });
+
 
     /*
-|--------------------------------------------------------------------------
-| Renewal Leads Calling APIs
-|--------------------------------------------------------------------------
-*/
+    |--------------------------------------------------------------------------
+    | Renewal Leads Calling APIs
+    |--------------------------------------------------------------------------
+    */
 
-Route::prefix('renewal-leads')
-    ->name('api.renewal-leads.')
-    ->controller(RenewalCallingController::class)
-    ->group(function () {
+    Route::prefix('renewal-leads')
+        ->name('api.renewal-leads.')
+        ->controller(RenewalCallingController::class)
+        ->group(function () {
 
-        // All assigned renewal leads
-        Route::get('/', 'index')
-            ->name('index');
+            // All assigned renewal leads
+            Route::get('/', 'index')
+                ->name('index');
 
-        // Get single active/inactive renewal lead
-    Route::get('/next', 'nextLead')
-        ->name('next');
-
-
-    // Packages expiring within next 30 days
-    Route::get(
-        '/next-expiring-soon',
-        'nextExpiringSoon'
-    )->name('next-expiring-soon');
+            // Get single active/inactive renewal lead
+        Route::get('/next', 'nextLead')
+            ->name('next');
 
 
-    // Customers expired at least two months ago
-    Route::get(
-        '/next-expired-two-months',
-        'nextExpiredTwoMonths'
-    )->name('next-expired-two-months');
+        // Packages expiring within next 30 days
+        Route::get(
+            '/next-expiring-soon',
+            'nextExpiringSoon'
+        )->name('next-expiring-soon');
+
+
+        // Customers expired at least two months ago
+        Route::get(
+            '/next-expired-two-months',
+            'nextExpiredTwoMonths'
+        )->name('next-expired-two-months');
 
         // Save renewal call history
         Route::post(
