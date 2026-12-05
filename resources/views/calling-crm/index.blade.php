@@ -1194,6 +1194,8 @@
 
                         <th>Call Status</th>
 
+                        <th>Latest Call Status</th>
+
                         <th>Call Date & Time</th>
 
 
@@ -1233,6 +1235,9 @@
                                 ?: '—';
 
                             $callStatus = (string) $call->call_status;
+
+                            $latestCallStatus = (string) $call->latest_call_status;
+                            $latestCallType = $call->latest_call_type;
 
                             $dialed = $isDialedCall($call);
 
@@ -1426,6 +1431,17 @@
                             </td>
 
 
+                            {{-- Latest Call Status (all dates, same lead) --}}
+                            <td>
+                                @if($call->lead_id && ($latestCallStatus !== '' || $latestCallType === 'missed'))
+                                    <span class="cr-badge cr-{{ $latestCallType === 'missed' ? 'red' : ($statusColors[$latestCallStatus] ?? 'gray') }}">
+                                        {{ $latestCallType === 'missed' ? 'Missed Call' : $statusLabel($latestCallStatus) }}
+                                    </span>
+                                @else
+                                    —
+                                @endif
+                            </td>
+
                             {{-- Actual Call Date and Time --}}
 
                             <td>
@@ -1521,7 +1537,7 @@
 
                         </tr>
                         <tr class="cr-history-row" id="cr-inline-history-{{ $call->id }}" hidden>
-                            <td colspan="8">
+                            <td colspan="9">
                                 <div class="cr-inline-history">
                                     <div class="cr-inline-head">
                                         <div><strong>Complete Call History</strong><div class="cr-detail">{{ $leadName }} · {{ $mobile }}</div></div>
@@ -1537,7 +1553,7 @@
 
                         <tr>
 
-                            <td colspan="8"
+                            <td colspan="9"
                                 class="cr-empty">
 
                                 No call history found.

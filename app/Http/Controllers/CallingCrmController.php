@@ -546,6 +546,23 @@ class CallingCrmController extends Controller
         |
         */
 
+        // Latest history for the same lead, independent of report filters.
+        // Preserve employee access restrictions for non-super-admin users.
+        $latestHistory = CallHistory::query()
+            ->from('call_histories as latest_history')
+            ->whereColumn('latest_history.lead_id', 'call_histories.lead_id')
+            ->when(!$isSuperAdmin, function (Builder $latest) use ($user) {
+                $latest->where('latest_history.user_id', $user->id);
+            })
+            ->orderByRaw('COALESCE(latest_history.call_at, latest_history.created_at) DESC')
+            ->orderByDesc('latest_history.id')
+            ->limit(1);
+
+        $query->select('call_histories.*')->addSelect([
+            'latest_call_status' => (clone $latestHistory)->select('latest_history.call_status'),
+            'latest_call_type' => (clone $latestHistory)->select('latest_history.call_type'),
+        ]);
+
         $histories = $query
             ->orderByRaw(
                 'COALESCE(
