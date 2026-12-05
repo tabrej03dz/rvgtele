@@ -1121,7 +1121,7 @@
 
         {{-- Inactive Employees --}}
 
-        @if($isSuperAdmin)
+        @if($canFilterEmployees)
 
             @php
 
