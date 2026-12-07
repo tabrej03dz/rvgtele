@@ -25,16 +25,18 @@ class CallHistoryReminderController extends Controller
 
         $validated = $request->validate([
             'message' => ['required', 'string', 'max:500'],
-            'remind_at' => ['required', 'date_format:Y-m-d\TH:i'],
+            'remind_at' => ['nullable', 'date_format:Y-m-d\TH:i'],
         ]);
 
-        $dueAt = CarbonImmutable::createFromFormat(
-            '!Y-m-d\TH:i',
-            $validated['remind_at'],
-            'Asia/Kolkata'
-        )->utc();
+        $dueAt = isset($validated['remind_at'])
+            ? CarbonImmutable::createFromFormat(
+                '!Y-m-d\TH:i',
+                $validated['remind_at'],
+                'Asia/Kolkata'
+            )->utc()
+            : null;
 
-        if ($dueAt->lessThanOrEqualTo(now('UTC'))) {
+        if ($dueAt !== null && $dueAt->lessThanOrEqualTo(now('UTC'))) {
             throw ValidationException::withMessages([
                 'remind_at' => 'Choose a future date and time (IST).',
             ]);
@@ -47,15 +49,21 @@ class CallHistoryReminderController extends Controller
             'lead_id' => $lead->id,
             'lead_name' => $lead->name ?: "Lead #{$lead->id}",
             'message' => $validated['message'],
-            'due_at' => $dueAt->toDateTimeString(),
+            'due_at' => $dueAt?->toDateTimeString(),
             'created_at' => $now,
             'updated_at' => $now,
         ]);
 
         return response()->json([
-            'message' => 'Reminder set for '
-                . $dueAt->setTimezone('Asia/Kolkata')->format('d M Y, h:i A')
-                . ' IST.',
+            'message' => $dueAt === null
+                ? 'Remark saved.'
+                : 'Reminder set for '
+                    . $dueAt->setTimezone('Asia/Kolkata')->format('d M Y, h:i A')
+                    . ' IST.',
+            'data' => [
+                'lead_id' => $lead->id,
+                'message' => $validated['message'],
+            ],
         ], 201);
     }
 

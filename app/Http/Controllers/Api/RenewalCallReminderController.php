@@ -62,39 +62,23 @@ class RenewalCallReminderController extends Controller
             ->findOrFail($renewalLead);
 
         $validated = $request->validate([
-
-            'message' => [
-                'required',
-                'string',
-                'max:500',
-            ],
-
-            'remind_at' => [
-                'required',
-                'date_format:Y-m-d\TH:i',
-            ],
+            'message' => ['required', 'string', 'max:500'],
+            'remind_at' => ['nullable', 'date_format:Y-m-d\TH:i'],
         ]);
 
-        /*
-        | Receive reminder time in IST.
-        | Store reminder time in UTC.
-        */
+        $dueAt = isset($validated['remind_at'])
+            ? CarbonImmutable::createFromFormat(
+                '!Y-m-d\TH:i',
+                $validated['remind_at'],
+                'Asia/Kolkata'
+            )->utc()
+            : null;
 
-        $dueAt = CarbonImmutable::createFromFormat(
-            '!Y-m-d\TH:i',
-            $validated['remind_at'],
-            'Asia/Kolkata'
-        )->utc();
-
-        if ($dueAt->lessThanOrEqualTo(now('UTC'))) {
-
+        if ($dueAt !== null && $dueAt->lessThanOrEqualTo(now('UTC'))) {
             throw ValidationException::withMessages([
-
-                'remind_at' =>
-                    'Please select a future date and time.',
+                'remind_at' => 'Please select a future date and time.',
             ]);
         }
-
         $now = now();
 
         $reminderId = DB::table(
@@ -113,51 +97,33 @@ class RenewalCallReminderController extends Controller
 
             'message' => trim($validated['message']),
 
-            'due_at' => $dueAt->toDateTimeString(),
+            'due_at' => $dueAt?->toDateTimeString(),
 
             'created_at' => $now,
 
             'updated_at' => $now,
         ]);
 
+        $localTime = $dueAt?->setTimezone('Asia/Kolkata');
+
         return response()->json([
-
             'success' => true,
-
-            'message' => 'Renewal call reminder set successfully.',
-
+            'message' => $dueAt === null
+                ? 'Remark saved.'
+                : 'Renewal call reminder set successfully.',
             'data' => [
-
                 'id' => $reminderId,
-
                 'renewal_lead_id' => $lead->id,
-
-                'lead_name' => $lead->business_name
-                    ?: $lead->name,
-
+                'lead_name' => $lead->business_name ?: $lead->name,
                 'mobile' => $lead->phone,
-
                 'message' => trim($validated['message']),
-
-                'remind_at' => $dueAt
-                    ->setTimezone('Asia/Kolkata')
-                    ->format('Y-m-d\TH:i'),
-
-                'due_at' => $dueAt->toIso8601String(),
-
-                'formatted_date' => $dueAt
-                    ->setTimezone('Asia/Kolkata')
-                    ->format('d M Y'),
-
-                'formatted_time' => $dueAt
-                    ->setTimezone('Asia/Kolkata')
-                    ->format('h:i A'),
-
+                'remind_at' => $localTime?->format('Y-m-d\TH:i'),
+                'due_at' => $dueAt?->toIso8601String(),
+                'formatted_date' => $localTime?->format('d M Y'),
+                'formatted_time' => $localTime?->format('h:i A'),
                 'timezone' => 'Asia/Kolkata',
-
-                'status' => 'pending',
+                'status' => $dueAt === null ? 'note_only' : 'pending',
             ],
-
         ], 201);
     }
 
@@ -332,6 +298,12 @@ class RenewalCallReminderController extends Controller
         $item = (clone $query)->first();
 
         abort_unless($item, 404);
+        if ($item->due_at === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This remark has no scheduled reminder.',
+            ], 422);
+        }
 
         if ($item->dismissed_at !== null) {
 
@@ -385,62 +357,34 @@ class RenewalCallReminderController extends Controller
 
     private function formatReminder(object $reminder): array
     {
-        $dueAt = CarbonImmutable::parse(
-            $reminder->due_at,
-            'UTC'
-        );
+        $dueAt = $reminder->due_at === null
+            ? null
+            : CarbonImmutable::parse($reminder->due_at, 'UTC');
 
-        $localTime = $dueAt->setTimezone(
-            'Asia/Kolkata'
-        );
+        $localTime = $dueAt?->setTimezone('Asia/Kolkata');
 
         $status = match (true) {
-
-            $reminder->dismissed_at !== null
-                => 'dismissed',
-
-            $dueAt->lessThanOrEqualTo(now('UTC'))
-                => 'due',
-
+            $dueAt === null => 'note_only',
+            $reminder->dismissed_at !== null => 'dismissed',
+            $dueAt->lessThanOrEqualTo(now('UTC')) => 'due',
             default => 'pending',
         };
 
         return [
-
             'id' => (int) $reminder->id,
-
-            'renewal_lead_id' =>
-                (int) $reminder->renewal_lead_id,
-
+            'renewal_lead_id' => (int) $reminder->renewal_lead_id,
             'lead_type' => 'renewal',
-
             'user_id' => (int) $reminder->user_id,
-
             'lead_name' => $reminder->lead_name,
-
             'message' => $reminder->message,
-
-            'remind_at' => $localTime
-                ->format('Y-m-d\TH:i'),
-
-            'due_at' => $dueAt->toIso8601String(),
-
-            'formatted_date' => $localTime
-                ->format('d M Y'),
-
-            'formatted_time' => $localTime
-                ->format('h:i A'),
-
+            'remind_at' => $localTime?->format('Y-m-d\TH:i'),
+            'due_at' => $dueAt?->toIso8601String(),
+            'formatted_date' => $localTime?->format('d M Y'),
+            'formatted_time' => $localTime?->format('h:i A'),
             'timezone' => 'Asia/Kolkata',
-
             'status' => $status,
-
-            'is_published' =>
-                $reminder->published_at !== null,
-
-            'is_dismissed' =>
-                $reminder->dismissed_at !== null,
-
+            'is_published' => $reminder->published_at !== null,
+            'is_dismissed' => $reminder->dismissed_at !== null,
             'created_at' => $reminder->created_at,
         ];
     }

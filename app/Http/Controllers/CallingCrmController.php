@@ -12,6 +12,8 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
 use Illuminate\Support\Facades\Storage;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -43,6 +45,8 @@ class CallingCrmController extends Controller
 
         $filters = $request->validate([
             'search' => 'nullable|string|max:255',
+            
+            'hot_only' => 'nullable|boolean',
             'lead_id' => 'nullable|integer|min:1',
             'category' => 'nullable|integer|min:1',
             'status' => 'nullable|string|max:255',
@@ -291,6 +295,13 @@ class CallingCrmController extends Controller
         */
 
         $query = clone $baseQuery;
+        if (!empty($filters['hot_only'])) {
+            $query->whereHas('renewalLead', fn (Builder $lead) => $lead->where('is_hot', true));
+        }
+
+        if (!empty($filters['hot_only'])) {
+            $query->whereHas('lead', fn (Builder $lead) => $lead->where('temperature', 'hot'));
+        }
 
         if (!empty($filters['lead_id'])) {
 
@@ -568,6 +579,15 @@ class CallingCrmController extends Controller
             ->limit(1);
 
         $query->select('call_histories.*')->addSelect([
+            'latest_reminder_remark' => DB::table('call_history_reminders')
+                ->select('message')
+                ->whereColumn('call_history_reminders.lead_id', 'call_histories.lead_id')
+                ->when($visibleUserIds !== null, fn ($reminders) => $reminders
+                    ->whereIn('call_history_reminders.user_id', $visibleUserIds))
+                ->orderByDesc('id')
+                ->limit(1),
+
+                
             'latest_call_status' => (clone $latestHistory)->select('latest_history.call_status'),
             'latest_call_type' => (clone $latestHistory)->select('latest_history.call_type'),
         ]);

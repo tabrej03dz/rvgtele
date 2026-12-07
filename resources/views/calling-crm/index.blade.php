@@ -722,6 +722,14 @@
 
                 </div>
 
+                <div class="cr-field">
+                    <label for="cr-hot-only">Lead Type</label>
+                    <select id="cr-hot-only" name="hot_only" class="cr-input">
+                        <option value="">All Leads</option>
+                        <option value="1" @selected(!empty($filters['hot_only']))>Hot Leads Only</option>
+                    </select>
+                </div>
+
 
                 {{-- Category --}}
 
@@ -1202,6 +1210,8 @@
 
                         <th>Duration / Calls</th>
 
+                        <th>Reminder Remark</th>
+
                         <th>Action</th>
 
                     </tr>
@@ -1302,6 +1312,10 @@
                                             {{ $leadName }}
 
                                         </strong>
+
+                                        @if($lead?->temperature === 'hot')
+                                            <span class="cr-badge cr-amber">Hot Lead</span>
+                                        @endif
 
                                         @if($call->lead_id)
 
@@ -1485,6 +1499,10 @@
 
                             </td>
 
+                            <td>
+                                <div data-reminder-remark="{{ $call->lead_id }}"
+                                    style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ $call->latest_reminder_remark ?? '—' }}</div>
+                            </td>
 
                             {{-- Action Buttons --}}
 
@@ -1537,7 +1555,7 @@
 
                         </tr>
                         <tr class="cr-history-row" id="cr-inline-history-{{ $call->id }}" hidden>
-                            <td colspan="9">
+                            <td colspan="10">
                                 <div class="cr-inline-history">
                                     <div class="cr-inline-head">
                                         <div><strong>Complete Call History</strong><div class="cr-detail">{{ $leadName }} · {{ $mobile }}</div></div>
@@ -1553,7 +1571,7 @@
 
                         <tr>
 
-                            <td colspan="9"
+                            <td colspan="10"
                                 class="cr-empty">
 
                                 No call history found.

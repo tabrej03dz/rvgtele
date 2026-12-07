@@ -10,6 +10,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\JsonResponse;
 
 class RenewalCallHistoryController extends Controller
@@ -264,6 +265,7 @@ class RenewalCallHistoryController extends Controller
         $filters = $request->validate([
 
             'search' => 'nullable|string|max:255',
+            'hot_only' => 'nullable|boolean',
 
             'user_id' => 'nullable|integer|min:1',
 
@@ -552,6 +554,10 @@ class RenewalCallHistoryController extends Controller
 
         $query = clone $baseQuery;
 
+        if (!empty($filters['hot_only'])) {
+            $query->whereHas('renewalLead', fn (Builder $lead) => $lead->where('is_hot', true));
+        }
+
         if (!empty($filters['renewal_lead_id'])) {
 
             $query->where(
@@ -719,6 +725,21 @@ class RenewalCallHistoryController extends Controller
         $query->select('renewal_call_histories.*')
 
             ->addSelect([
+
+            'latest_reminder_remark' => DB::table('renewal_call_reminders')
+                ->select('message')
+                ->whereColumn(
+                    'renewal_call_reminders.renewal_lead_id',
+                    'renewal_call_histories.renewal_lead_id'
+                )
+                ->whereColumn(
+                    'renewal_call_reminders.company_id',
+                    'renewal_call_histories.company_id'
+                )
+                ->when($visibleUserIds !== null, fn ($reminders) => $reminders
+                    ->whereIn('renewal_call_reminders.user_id', $visibleUserIds))
+                ->orderByDesc('id')
+                ->limit(1),
 
                 'latest_call_status' => (clone $latestHistory)
                     ->select('latest_history.call_status'),

@@ -60,8 +60,8 @@
         </label>
 
         <label>
-            Date &amp; Time (IST)
-            <input type="datetime-local" name="remind_at" required>
+            Date &amp; Time (IST, optional)
+            <input type="datetime-local" name="remind_at">
         </label>
 
         <p class="reminder-error" data-reminder-error role="alert" hidden></p>
@@ -131,6 +131,13 @@
             }
 
             dialog.close();
+            const saved = data.data;
+
+            report.querySelectorAll('[data-reminder-remark]').forEach(cell => {
+                if (cell.dataset.reminderRemark === String(saved.lead_id)) {
+                    cell.textContent = saved.message;
+                }
+            });
             confirmation.textContent = data.message;
             confirmation.scrollIntoView({ block: 'nearest' });
         } catch (exception) {

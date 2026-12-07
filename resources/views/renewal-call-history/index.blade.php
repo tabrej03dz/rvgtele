@@ -347,6 +347,13 @@
                 @endif
                 <div class="rch-filters">
                     <div class="rch-field">
+                        <label for="rch-hot-only">Lead Type</label>
+                        <select id="rch-hot-only" name="hot_only" class="rch-input">
+                            <option value="">All Leads</option>
+                            <option value="1" @selected(!empty($filters['hot_only']))>Hot Leads Only</option>
+                        </select>
+                    </div>
+                    <div class="rch-field">
                         <label>
                             Search Customer
                         </label>
@@ -528,6 +535,7 @@
                             <th>
                                 Duration / Calls
                             </th>
+                            <th>Reminder Remark</th>
                             <th>
                                 Action
                             </th>
@@ -562,6 +570,9 @@
                                     <strong>
                                         {{ $name }}
                                     </strong>
+                                    @if($lead?->is_hot)
+                                        <span class="rch-badge rch-amber">Hot Lead</span>
+                                    @endif
                                     <div class="rch-muted">
                                         {{ $mobile?:'—' }}
                                     </div>
@@ -602,6 +613,10 @@
                                     <div class="rch-muted">
                                         {{ $lead?->call_histories_count??1 }} Calls
                                     </div>
+                                </td>
+                                <td>
+                                    <div data-reminder-remark="{{ $call->renewal_lead_id }}"
+                                        style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ $call->latest_reminder_remark ?? '—' }}</div>
                                 </td>
                                 <td>
                                     <div class="rch-actions">
@@ -738,9 +753,9 @@
                 </div>
                 <div class="rch-field">
                     <label for="rch-remind-at">
-                        Reminder Date &amp; Time (IST)
+                        Reminder Date &amp; Time (IST, optional)
                     </label>
-                    <input id="rch-remind-at" class="rch-input" type="datetime-local" name="remind_at" required>
+                    <input id="rch-remind-at" class="rch-input" type="datetime-local" name="remind_at">
                 </div>
                 <div class="rch-field">
                     <label for="rch-message">
@@ -917,7 +932,7 @@
                             "X-Requested-With": "XMLHttpRequest"
                         },
                         body: JSON.stringify({
-                            remind_at: form.elements.remind_at.value,
+                            remind_at: form.elements.remind_at.value || null,
                             message: form.elements.message.value.trim()
                         })
                     });
@@ -925,6 +940,14 @@
                     if (!res.ok || !json.success)
                         throw new Error(Object.values(json.errors || {}).flat().join(" ") || json.message || "Unable to save reminder (" + res.status + ").");
                     dialog.close();
+
+                    const saved = json.data;
+
+                    root.querySelectorAll('[data-reminder-remark]').forEach(cell => {
+                        if (cell.dataset.reminderRemark === String(saved.renewal_lead_id)) {
+                            cell.textContent = saved.message;
+                        }
+                    });
                     const notice = node("div", json.message || "Reminder saved.", "rch-badge rch-green");
                     notice.setAttribute("role", "status");
                     root.prepend(notice);
