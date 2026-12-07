@@ -30,6 +30,7 @@
         ];
     @endphp
 
+    @include('partials.hot-lead-indicator-style')
     <style>
         .rch {
             display: grid;
@@ -571,7 +572,7 @@
                                         {{ $name }}
                                     </strong>
                                     @if($lead?->is_hot)
-                                        <span class="rch-badge rch-amber">Hot Lead</span>
+                                        <span class="hot-lead-dot" role="img" aria-label="Hot Lead" title="Hot Lead"></span>
                                     @endif
                                     <div class="rch-muted">
                                         {{ $mobile?:'—' }}
@@ -626,6 +627,18 @@
                                         <button type="button" class="rch-btn" data-rch-toggle="packages" data-id="{{ $call->id }}" aria-expanded="false">
                                             View Packages
                                         </button>
+                                        @if($canRemind && auth()->user()->can('leads.update'))
+                                            <form method="POST" action="{{ route('renewal-call-history.hot.update', ['renewalLead' => $lead->id]) }}">
+                                                @csrf
+                                                @method('PATCH')
+
+                                                <input type="hidden" name="is_hot" value="{{ $lead->is_hot ? 0 : 1 }}">
+
+                                                <button type="submit" class="rch-btn">
+                                                    {{ $lead->is_hot ? 'Unmark Hot' : 'Mark Hot' }}
+                                                </button>
+                                            </form>
+                                        @endif
                                         @if($canRemind)
                                             <button type="button" class="rch-btn rch-primary" data-rch-remind data-id="{{ $call->id }}" data-name="{{ $name }}" data-mobile="{{ $mobile }}" data-url="{{ route('renewal-web-reminders.store',['renewalLead'=>$lead->id]) }}">
                                                 Set Reminder
@@ -640,7 +653,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-history-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="10">
+                                <td colspan="11">
                                     <div class="rch-head">
                                         <strong>
                                             Call History — {{ $name }}
@@ -651,7 +664,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-packages-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="10">
+                                <td colspan="11">
                                     <div class="rch-head">
                                         <strong>
                                             All Packages — {{ $name }} ({{ $packages->count() }})
@@ -721,7 +734,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="10" style="text-align:center;padding:35px">
+                                <td colspan="11" style="text-align:center;padding:35px">
                                     No renewal call history found.
                                 </td>
                             </tr>

@@ -866,6 +866,36 @@ class RenewalCallHistoryController extends Controller
         ));
     }
 
+
+    public function updateHot(Request $request, int $renewalLead)
+    {
+        $user = $request->user();
+
+        abort_unless($user->is_active, 403);
+
+        $validated = $request->validate([
+            'is_hot' => ['required', 'boolean'],
+        ]);
+
+        $companyId = $this->companyId($request);
+
+        DB::transaction(function () use ($user, $companyId, $renewalLead, $validated): void {
+            $query = RenewalLead::query()
+                ->where('company_id', $companyId)
+                ->whereNull('source_archived_at');
+
+            if (!$user->hasRole('super_admin')) {
+                $query->where('assigned_to', $user->id);
+            }
+
+            $lead = $query->lockForUpdate()->findOrFail($renewalLead);
+            $lead->is_hot = (bool) $validated['is_hot'];
+            $lead->save();
+        }, 5);
+
+        return back();
+    }
+
     /*
     |--------------------------------------------------------------------------
     | View Renewal Customer Call History

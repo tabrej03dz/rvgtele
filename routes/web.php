@@ -69,6 +69,10 @@ Route::middleware(['auth'])->group(function () {
             Route::get('/', 'index')
                 ->name('index');
 
+                Route::patch('/leads/{renewalLead}/hot', 'updateHot')
+                    ->whereNumber('renewalLead')
+                    ->name('hot.update');
+
             Route::get(
                 '/history/{history}',
                 'historyDetails'
@@ -181,6 +185,10 @@ Route::prefix('renewal-web-reminders')
 
 
     Route::get('calling-crm', [CallingCrmController::class, 'index'])->name('calling-crm.index');
+
+    Route::patch('calling-crm/leads/{lead}/hot', [CallingCrmController::class, 'updateHot'])
+        ->whereNumber('lead')
+        ->name('calling-crm.hot.update');
 
     // Complete Customer Call History
     Route::get(

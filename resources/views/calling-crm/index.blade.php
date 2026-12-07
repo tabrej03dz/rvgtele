@@ -129,6 +129,8 @@
 
 @endphp
 
+@include('partials.hot-lead-indicator-style')
+
 <style>
 
     .calling-report {
@@ -1314,7 +1316,7 @@
                                         </strong>
 
                                         @if($lead?->temperature === 'hot')
-                                            <span class="cr-badge cr-amber">Hot Lead</span>
+                                            <span class="hot-lead-dot" role="img" aria-label="Hot Lead" title="Hot Lead"></span>
                                         @endif
 
                                         @if($call->lead_id)
@@ -1509,6 +1511,23 @@
                             <td>
 
                                 <div class="cr-row-actions">
+
+                                    @if(
+                                        $canSetReminder
+                                        && auth()->user()->can('leads.update')
+                                        && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id)
+                                    )
+                                        <form method="POST" action="{{ route('calling-crm.hot.update', ['lead' => $lead->id]) }}">
+                                            @csrf
+                                            @method('PATCH')
+
+                                            <input type="hidden" name="is_hot" value="{{ $lead->temperature === 'hot' ? 0 : 1 }}">
+
+                                            <button type="submit" class="cr-button">
+                                                {{ $lead->temperature === 'hot' ? 'Unmark Hot' : 'Mark Hot' }}
+                                            </button>
+                                        </form>
+                                    @endif
 
                                     @if($canSetReminder)
 

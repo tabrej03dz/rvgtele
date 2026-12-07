@@ -295,9 +295,6 @@ class CallingCrmController extends Controller
         */
 
         $query = clone $baseQuery;
-        if (!empty($filters['hot_only'])) {
-            $query->whereHas('renewalLead', fn (Builder $lead) => $lead->where('is_hot', true));
-        }
 
         if (!empty($filters['hot_only'])) {
             $query->whereHas('lead', fn (Builder $lead) => $lead->where('temperature', 'hot'));
@@ -716,6 +713,37 @@ class CallingCrmController extends Controller
         }
         return $query;
     }
+
+    public function updateHot(Request $request, int $lead)
+{
+    $user = $request->user();
+
+    abort_unless($user->is_active && $user->can('calling-crm.view'), 403);
+
+    $validated = $request->validate([
+        'is_hot' => ['required', 'boolean'],
+    ]);
+
+    $isHot = (bool) $validated['is_hot'];
+
+    DB::transaction(function () use ($user, $lead, $isHot): void {
+        $query = Lead::query();
+
+        if (!$user->hasRole('super_admin')) {
+            $query->where('company_id', $user->company_id)
+                ->where('assigned_to', $user->id);
+        }
+
+        $item = $query->lockForUpdate()->findOrFail($lead);
+
+        if ($isHot || $item->temperature === 'hot') {
+            $item->temperature = $isHot ? 'hot' : 'cold';
+            $item->save();
+        }
+    }, 5);
+
+    return back();
+}
 
     public function historyDetails(Request $request, int $history)
     {

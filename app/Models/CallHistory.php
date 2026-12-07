@@ -26,14 +26,6 @@ class CallHistory extends Model
         );
     }
 
-    public function renewalLead()
-    {
-        return $this->belongsTo(
-            RenewalLead::class,
-            'renewal_lead_id',
-            'id'
-        );
-    }
 
     public function user()
     {
