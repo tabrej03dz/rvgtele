@@ -20,6 +20,7 @@ class SendCallIdleReminders extends Command
 {
     protected $signature = 'calling:send-idle-reminders
         {--dry-run : Show due messages without saving or sending them}
+        {--renewal : Check renewal calling activity}
         {--user= : Check a single users.id}';
 
     protected $description = 'Send employee calling and demo activity notifications';
@@ -30,6 +31,8 @@ class SendCallIdleReminders extends Command
         CallingReminderMessages $messages,
     ): int {
         $dryRun = (bool) $this->option('dry-run');
+        $renewal = (bool) $this->option('renewal');
+        $stateTable = CallingActivityService::stateTable($renewal);
         $userId = $this->option('user');
 
         if ($userId !== null && !preg_match('/^[1-9][0-9]*$/D', $userId)) {
@@ -85,6 +88,9 @@ class SendCallIdleReminders extends Command
                 $roles->whereIn('name', config('call_idle_reminders.roles'))
             );
 
+        if ($renewal) {
+            $employees->whereExists(CallingActivityService::renewalAssignments());
+        }
         if ($dryRun && $userId !== null) {
             $target = User::query()->find((int) $userId);
 
@@ -150,12 +156,13 @@ class SendCallIdleReminders extends Command
                         $messages,
                         $shiftStart,
                         $shiftEnd,
+                        $renewal,
                     );
                 }
 
                 $total += DB::transaction(function () use (
                     $employees, $employee, $working, $dryRun, $activity,
-                    $shiftStart, $shiftEnd, $messages, $drafts,
+                    $shiftStart, $shiftEnd, $messages, $drafts, $renewal, $stateTable,
                 ): int {
                     $user = (clone $employees)->whereKey($employee->id)->lockForUpdate()->first();
 
@@ -169,7 +176,7 @@ class SendCallIdleReminders extends Command
                         return 0;
                     }
 
-                    $stateQuery = DB::table('calling_activity_states')->where('user_id', $user->id);
+                    $stateQuery = DB::table($stateTable)->where('user_id', $user->id);
                     $state = $stateQuery->first();
 
                     if (!$working) {
@@ -187,7 +194,7 @@ class SendCallIdleReminders extends Command
                         if ($dryRun) {
                             $this->line("#{$user->id} {$user->name} | working session would start now");
                         } else {
-                            DB::table('calling_activity_states')->updateOrInsert(
+                            DB::table($stateTable)->updateOrInsert(
                                 ['user_id' => $user->id],
                                 ['work_started_at' => $now, 'sent' => null],
                             );
@@ -197,7 +204,7 @@ class SendCallIdleReminders extends Command
                     }
 
                     $sent = json_decode($state->sent ?? '{}', true);
-                    $snapshot = $activity->snapshot((int) $user->id, $state, $now);
+                    $snapshot = $activity->snapshot((int) $user->id, $state, $now, renewal: $renewal);
                     if ($dryRun) {
                         $this->line(sprintf(
                             '#%d | session call idle: %d min | last recorded call: %s | actual call idle: %s | demo idle: %d min | demos: %d',
@@ -247,7 +254,9 @@ class SendCallIdleReminders extends Command
                             $draft,
                             $previous,
                         );
-
+                        if ($renewal) {
+                            $message = "Renewal Calling\n\n{$message}";
+                        }
                         if ($dryRun) {
                             $this->line("#{$user->id} [{$stage}] {$message}");
                             continue;
@@ -262,6 +271,7 @@ class SendCallIdleReminders extends Command
 
                         $this->queueNotification((int) $user->id, $message, $now, $record + [
                             'lane' => $lane,
+                            'renewal' => $renewal,
                             'work_started_at' => $state->work_started_at,
                         ]);
 
@@ -430,6 +440,7 @@ class SendCallIdleReminders extends Command
         CallingReminderMessages $messages,
         CarbonImmutable $shiftStart,
         CarbonImmutable $shiftEnd,
+        bool $renewal,
     ): array {
         $now = CarbonImmutable::now(config('app.timezone'))->startOfSecond();
 
@@ -437,7 +448,7 @@ class SendCallIdleReminders extends Command
             return [];
         }
 
-        $state = DB::table('calling_activity_states')
+        $state = DB::table(CallingActivityService::stateTable($renewal))
             ->where('user_id', $userId)
             ->first();
 
@@ -449,7 +460,7 @@ class SendCallIdleReminders extends Command
         }
 
         $sent = json_decode($state->sent ?? '{}', true);
-        $snapshot = $activity->snapshot($userId, $state, $now);
+        $snapshot = $activity->snapshot($userId, $state, $now, renewal: $renewal);
         $drafts = [];
 
         foreach ($this->due($snapshot, $sent, $now) as $lane => $stage) {

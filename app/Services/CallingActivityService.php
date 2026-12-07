@@ -29,11 +29,28 @@ class CallingActivityService
         return $india->greaterThanOrEqualTo($start) && $india->lessThan($end);
     }
 
+    public static function stateTable(bool $renewal): string
+    {
+        return $renewal
+            ? 'renewal_calling_activity_states'
+            : 'calling_activity_states';
+    }
+
+    public static function renewalAssignments(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('renewal_leads')
+            ->selectRaw('1')
+            ->whereColumn('renewal_leads.assigned_to', 'users.id')
+            ->whereColumn('renewal_leads.company_id', 'users.company_id')
+            ->whereNull('renewal_leads.source_archived_at');
+    }
+
     public function snapshot(
         int $userId,
         object $state,
         CarbonImmutable $now,
         bool $countDemos = true,
+        bool $renewal = false,
     ): array {
         $workStart = CarbonImmutable::parse($state->work_started_at, $now->timezone);
         $dayStart = $now->setTimezone('Asia/Kolkata')
@@ -45,10 +62,19 @@ class CallingActivityService
         $historyTime = 'COALESCE(h.call_at, h.created_at)';
         $logTime = 'COALESCE(l.ended_at, l.started_at, l.created_at)';
 
-        $history = DB::table('call_histories as h')
+        $historyTable = $renewal ? 'renewal_call_histories' : 'call_histories';
+
+        $history = DB::table($historyTable . ' as h')
             ->where('h.user_id', $userId)
-            ->whereRaw("$historyTime BETWEEN ? AND ?", $bounds)
-            ->where(function ($query) {
+            ->whereRaw("$historyTime BETWEEN ? AND ?", $bounds);
+
+        if ($renewal) {
+            $history->where('h.direction', 'outgoing')
+                ->whereIn('h.company_id', DB::table('users')
+                    ->where('id', $userId)
+                    ->select('company_id'));
+        } else {
+            $history->where(function ($query) {
                 $query->where('h.direction', 'outgoing')
                     ->orWhere(function ($legacy) {
                         $legacy->whereNull('h.direction')
@@ -58,23 +84,35 @@ class CallingActivityService
                             });
                     });
             });
+        }
 
-        $logs = DB::table('call_logs as l')
-            ->leftJoin('call_dispositions as d', 'd.id', '=', 'l.call_disposition_id')
-            ->where('l.user_id', $userId)
-            ->where('l.direction', 'outgoing')
-            ->whereRaw("$logTime BETWEEN ? AND ?", $bounds);
+        $latestLogCall = null;
+        $logDemos = null;
 
-        $demoDisposition = "COALESCE(LOWER(TRIM(d.name)), '') = 'demo'";
+        if (!$renewal) {
+            $logs = DB::table('call_logs as l')
+                ->leftJoin('call_dispositions as d', 'd.id', '=', 'l.call_disposition_id')
+                ->where('l.user_id', $userId)
+                ->where('l.direction', 'outgoing')
+                ->whereRaw("$logTime BETWEEN ? AND ?", $bounds);
 
-        $latestLogCall = (clone $logs)
-            ->whereRaw("NOT (
-                $demoDisposition
-                AND l.device_call_key IS NULL
-                AND COALESCE(l.duration_seconds, 0) = 0
-                AND COALESCE(l.started_at, '') = COALESCE(l.ended_at, '')
-            )")
-            ->max(DB::raw($logTime));
+            $demoDisposition = "COALESCE(LOWER(TRIM(d.name)), '') = 'demo'";
+
+            $latestLogCall = (clone $logs)
+                ->whereRaw("NOT (
+                    $demoDisposition
+                    AND l.device_call_key IS NULL
+                    AND COALESCE(l.duration_seconds, 0) = 0
+                    AND COALESCE(l.started_at, '') = COALESCE(l.ended_at, '')
+                )")
+                ->max(DB::raw($logTime));
+
+            $logDemos = (clone $logs)
+                ->whereRaw($demoDisposition)
+                ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
+                ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
+                ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile");
+        }
 
         $lastCall = $workStart;
         $lastRecordedCall = null;
@@ -121,24 +159,21 @@ class CallingActivityService
             ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
             ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.mobile) AS mobile");
 
-        // $logDemos = (clone $logs)
-        //     ->whereRaw("$logTime >= ?", [$workStart])
-        //     ->whereRaw($demoDisposition)
-        //     ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
-        //     ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
-        //     ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile");
+        $leadTable = $renewal ? 'renewal_leads' : 'leads';
+        $leadKey = $renewal ? 'h.renewal_lead_id' : 'h.lead_id';
+        $leadMobile = $renewal ? 'demo_lead.phone' : 'demo_lead.mobile';
 
-        $logDemos = (clone $logs)
-            ->whereRaw($demoDisposition)
-            ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
-            ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
-            ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile");
+        $historyDemos = (clone $history)
+            ->where('h.call_status', 'demo_sent')
+            ->leftJoin($leadTable . ' as demo_lead', 'demo_lead.id', '=', $leadKey)
+            ->selectRaw("$historyTime AS activity_at, $leadKey AS lead_id")
+            ->selectRaw("COALESCE(NULLIF(h.mobile, ''), $leadMobile) AS mobile");
 
-        $demos = DB::query()->fromSub($historyDemos->unionAll($logDemos), 'demos');
-        $demos = DB::query()->fromSub(
-            $historyDemos->unionAll($logDemos),
-            'demos'
-        );
+        if ($logDemos !== null) {
+            $historyDemos->unionAll($logDemos);
+        }
+
+        $demos = DB::query()->fromSub($historyDemos, 'demos');
 
         // Existing working session demo activity
         $latestDemo = (clone $demos)
@@ -247,7 +282,18 @@ class CallingActivityService
             return false;
         }
 
-        $state = DB::table('calling_activity_states')->where('user_id', $userId)->first();
+        $renewal = (bool) ($guard['renewal'] ?? false);
+
+        if ($renewal && !DB::table('users')
+            ->where('users.id', $userId)
+            ->whereExists(self::renewalAssignments())
+            ->exists()) {
+            return false;
+        }
+
+        $state = DB::table(self::stateTable($renewal))
+            ->where('user_id', $userId)
+            ->first();
 
         if (!$state || $state->work_started_at !== $guard['work_started_at']) {
             return false;
@@ -265,7 +311,7 @@ class CallingActivityService
             return true;
         }
 
-        $activity = $this->snapshot($userId, $state, $now, false);
+        $activity = $this->snapshot($userId, $state, $now, false, $renewal);
 
         // Stop queued demo reminder if daily target is completed
         if (

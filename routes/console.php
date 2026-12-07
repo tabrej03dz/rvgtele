@@ -74,6 +74,15 @@ Schedule::command('calling:send-idle-reminders')
     );
 
 
+    Schedule::command('calling:send-idle-reminders --renewal')
+    ->everyMinute()
+    ->when(fn () => config('call_idle_reminders.enabled'))
+    ->withoutOverlapping(30)
+    ->appendOutputTo(
+        storage_path('logs/renewal-call-idle-reminders.log')
+    );
+
+
 /*
 |--------------------------------------------------------------------------
 | Normal Call History Reminders

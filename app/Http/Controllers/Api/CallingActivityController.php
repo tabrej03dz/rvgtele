@@ -8,6 +8,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use App\Services\CallingActivityService;
 
 class CallingActivityController extends Controller
 {
@@ -15,28 +16,38 @@ class CallingActivityController extends Controller
     {
         $data = $request->validate([
             'activity_at' => ['required', 'integer'],
+            'lead_type' => ['nullable', 'in:normal,renewal'],
         ]);
 
         $now = CarbonImmutable::now(config('app.timezone'));
-        $at = CarbonImmutable::createFromTimestamp((int) $data['activity_at'], $now->timezone);
+        $at = CarbonImmutable::createFromTimestamp(
+            (int) $data['activity_at'],
+            $now->timezone
+        );
 
         abort_if(
-            $at->lessThan($now->subMinutes(2)) || $at->getTimestamp() > $now->getTimestamp(),
+            $at->lessThan($now->subMinutes(2))
+                || $at->getTimestamp() > $now->getTimestamp(),
             422,
             'activity_at must be a recent Unix timestamp in seconds.',
         );
 
-        DB::transaction(function () use ($request, $at): void {
+        $renewal = ($data['lead_type'] ?? 'normal') === 'renewal';
+        $stateTable = CallingActivityService::stateTable($renewal);
+
+        DB::transaction(function () use ($request, $at, $renewal, $stateTable): void {
             $user = User::query()
                 ->whereKey($request->user()->id)
                 ->where('is_active', 1)
                 ->whereNotNull('company_id')
+                ->when($renewal, fn ($query) => $query
+                    ->whereExists(CallingActivityService::renewalAssignments()))
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            DB::table('calling_activity_states')->insertOrIgnore(['user_id' => $user->id]);
+            DB::table($stateTable)->insertOrIgnore(['user_id' => $user->id]);
 
-            DB::table('calling_activity_states')
+            DB::table($stateTable)
                 ->where('user_id', $user->id)
                 ->where(function ($query) use ($at) {
                     $query->whereNull('last_call_activity_at')
