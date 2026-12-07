@@ -36,6 +36,7 @@ class RenewalLead extends Model
     {
         return [
             'source_revision' => 'integer',
+            'is_hot' => 'boolean',
             'source_archived_at' => 'datetime',
             'start_date' => 'date',
             'end_date' => 'date',

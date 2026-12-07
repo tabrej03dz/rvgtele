@@ -10,6 +10,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\JsonResponse;
 
 class RenewalCallHistoryController extends Controller
 {
@@ -101,6 +102,78 @@ class RenewalCallHistoryController extends Controller
         }
 
         return $query;
+    }
+
+
+    public function apiIndex(Request $request): JsonResponse
+    {
+        $query = $this->historyQuery($request);
+
+        $filters = $request->validate([
+            'renewal_lead_id' => 'nullable|integer|min:1',
+            'call_status' => 'nullable|string|max:255',
+            'direction' => 'nullable|in:incoming,outgoing',
+            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected',
+            'per_page' => 'nullable|integer|min:1|max:100',
+        ]);
+
+        foreach (['renewal_lead_id', 'call_status', 'direction'] as $column) {
+            if (isset($filters[$column])) {
+                $query->where($column, $filters[$column]);
+            }
+        }
+
+        $this->filterCallType($query, $filters['call_type'] ?? null);
+
+        $histories = $query
+            ->with([
+                'user:id,name',
+                'renewalLead' => fn ($leads) => $leads
+                    ->where('company_id', $this->companyId($request))
+                    ->select('id', 'name', 'business_name', 'is_hot'),
+            ])
+            ->orderByRaw('COALESCE(call_at, created_at) DESC')
+            ->orderByDesc('id')
+            ->paginate($filters['per_page'] ?? 25)
+            ->withQueryString();
+
+        $histories->through(fn (RenewalCallHistory $call) => [
+            'id' => $call->id,
+            'renewal_lead_id' => $call->renewal_lead_id,
+            'lead_type' => 'renewal',
+            'name' => $call->renewalLead?->name,
+            'business_name' => $call->renewalLead?->business_name,
+            'is_hot' => $call->renewalLead?->is_hot,
+            'employee' => $call->user?->name,
+            'mobile' => $call->mobile,
+            'call_status' => $call->call_status,
+            'direction' => $call->direction,
+            'call_type' => $call->call_type,
+            'call_duration' => $call->call_duration,
+            'call_at' => ($call->call_at ?? $call->created_at)?->toISOString(),
+            'remarks' => $call->remarks,
+            'client_call_id' => $call->client_call_id,
+            'recording_url' => $call->recording
+                ? route('api.renewal-call-history.recording', [
+                    'history' => $call->id,
+                ])
+                : null,
+        ]);
+
+        return response()->json($histories)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function filterCallType(Builder $query, ?string $type): void
+    {
+        if ($type === 'missed') {
+            $query->where(function (Builder $calls) {
+                $calls->where('call_type', 'missed')
+                    ->orWhere('call_status', 'missed');
+            });
+        } elseif ($type !== null) {
+            $query->where('call_type', $type);
+        }
     }
 
     /*
@@ -549,24 +622,7 @@ class RenewalCallHistoryController extends Controller
             );
         }
 
-        if (!empty($filters['call_type'])) {
-
-            if ($filters['call_type'] === 'missed') {
-
-                $query->where(function (Builder $calls) {
-
-                    $calls->where('call_type', 'missed')
-                        ->orWhere('call_status', 'missed');
-                });
-
-            } else {
-
-                $query->where(
-                    'call_type',
-                    $filters['call_type']
-                );
-            }
-        }
+        $this->filterCallType($query, $filters['call_type'] ?? null);
 
         /*
         |--------------------------------------------------------------------------

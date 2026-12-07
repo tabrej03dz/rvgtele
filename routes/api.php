@@ -17,7 +17,7 @@ use App\Http\Controllers\Api\DeviceCallLogController;
 use App\Http\Controllers\Api\MobileApkController;
 use App\Http\Controllers\Api\GetMoreLeadsController;
 use App\Http\Controllers\EmployeePushController;
-
+use App\Http\Controllers\RenewalCallHistoryController;
 
 
 Route::post('/login', [AuthController::class, 'login']);
@@ -34,6 +34,18 @@ Route::post(
 
 
 Route::middleware('auth:sanctum')->group(function () {
+
+
+    Route::prefix('renewal-call-history')
+    ->name('api.renewal-call-history.')
+    ->controller(RenewalCallHistoryController::class)
+    ->group(function () {
+        Route::get('/', 'apiIndex')->name('index');
+
+        Route::get('/{history}/recording', 'recording')
+            ->whereNumber('history')
+            ->name('recording');
+    });
 
 
     /*
@@ -119,6 +131,10 @@ Route::middleware('auth:sanctum')->group(function () {
         )
             ->whereNumber('renewalLead')
             ->name('call-status');
+
+        Route::patch('/{renewalLead}/hot', 'updateHot')
+            ->whereNumber('renewalLead')
+            ->name('hot.update');
 
         // Get complete renewal call history
         Route::get(

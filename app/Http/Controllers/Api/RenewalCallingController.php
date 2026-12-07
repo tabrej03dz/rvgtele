@@ -501,6 +501,8 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
             'source_customer_status' =>
                 $lead->customer_status,
 
+            'is_hot' => $lead->is_hot,
+
             'call_status' =>
                 $lead->call_status,
 
@@ -537,6 +539,7 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
         $filters = $request->validate([
             'search' => 'nullable|string|max:100',
             'call_status' => 'nullable|string|max:255',
+            'is_hot' => 'sometimes|boolean',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);
 
@@ -572,6 +575,10 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
             );
         }
 
+        if (array_key_exists('is_hot', $filters)) {
+            $query->where('is_hot', (bool) $filters['is_hot']);
+        }
+
         $leads = $query
 
             ->orderByRaw(
@@ -599,6 +606,7 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
                 'state' => $lead->state,
                 'customer_status' => $lead->customer_status,
                 'call_status' => $lead->call_status,
+                'is_hot' => $lead->is_hot,
                 'assigned_to' => $lead->assigned_to,
                 'last_called_at' => $lead->last_called_at,
                 'call_histories_count' => $lead->call_histories_count,
@@ -1031,6 +1039,35 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
         ], 200);
     }
 
+
+    public function updateHot(Request $request, int $renewalLead)
+    {
+        abort_unless($request->user()->is_active, 403);
+
+        $validated = $request->validate([
+            'is_hot' => 'required|boolean',
+        ]);
+
+        $isHot = (bool) $validated['is_hot'];
+
+        DB::transaction(function () use ($request, $renewalLead, $isHot): void {
+            $lead = $this->assignedLeads($request)
+                ->lockForUpdate()
+                ->findOrFail($renewalLead);
+
+            $lead->is_hot = $isHot;
+            $lead->save();
+        }, 5);
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'renewal_lead_id' => $renewalLead,
+                'is_hot' => $isHot,
+            ],
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
     public function history(
         Request $request,
         int $renewalLead
@@ -1055,8 +1092,10 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
                 $this->historyData($call)
         );
 
-        return response()->json($histories)
-            ->header('Cache-Control', 'private, no-store');
+        return response()->json([
+            ...$histories->toArray(),
+            'is_hot' => $lead->is_hot,
+        ])->header('Cache-Control', 'private, no-store');
     }
 
     public function recording(
