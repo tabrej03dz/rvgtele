@@ -6,6 +6,7 @@ use App\Models\RenewalCallHistory;
 use App\Models\RenewalLead;
 use App\Models\Team;
 use App\Models\User;
+use App\Support\RenewalLeadHistoryData;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -109,6 +110,7 @@ class RenewalCallHistoryController extends Controller
     public function apiIndex(Request $request): JsonResponse
     {
         $query = $this->historyQuery($request);
+        $companyId = $this->companyId($request);
 
         $filters = $request->validate([
             'renewal_lead_id' => 'nullable|integer|min:1',
@@ -130,36 +132,43 @@ class RenewalCallHistoryController extends Controller
             ->with([
                 'user:id,name',
                 'renewalLead' => fn ($leads) => $leads
-                    ->where('company_id', $this->companyId($request))
-                    ->select('id', 'name', 'business_name', 'is_hot'),
+                    ->where('company_id', $companyId)
+                    ->with(RenewalLeadHistoryData::relations()),
             ])
             ->orderByRaw('COALESCE(call_at, created_at) DESC')
             ->orderByDesc('id')
             ->paginate($filters['per_page'] ?? 25)
             ->withQueryString();
 
-        $histories->through(fn (RenewalCallHistory $call) => [
-            'id' => $call->id,
-            'renewal_lead_id' => $call->renewal_lead_id,
-            'lead_type' => 'renewal',
-            'name' => $call->renewalLead?->name,
-            'business_name' => $call->renewalLead?->business_name,
-            'is_hot' => $call->renewalLead?->is_hot,
-            'employee' => $call->user?->name,
-            'mobile' => $call->mobile,
-            'call_status' => $call->call_status,
-            'direction' => $call->direction,
-            'call_type' => $call->call_type,
-            'call_duration' => $call->call_duration,
-            'call_at' => ($call->call_at ?? $call->created_at)?->toISOString(),
-            'remarks' => $call->remarks,
-            'client_call_id' => $call->client_call_id,
-            'recording_url' => $call->recording
-                ? route('api.renewal-call-history.recording', [
-                    'history' => $call->id,
-                ])
-                : null,
-        ]);
+        $histories->through(function (RenewalCallHistory $call): array {
+            $lead = $call->renewalLead;
+
+            return [
+                'id' => $call->id,
+                'renewal_lead_id' => $call->renewal_lead_id,
+                'lead_type' => 'renewal',
+                'name' => $lead?->name,
+                'business_name' => $lead?->business_name,
+                'is_hot' => $lead?->is_hot,
+                'employee' => $call->user?->name,
+                'mobile' => $call->mobile,
+                'call_status' => $call->call_status,
+                'direction' => $call->direction,
+                'call_type' => $call->call_type,
+                'call_duration' => $call->call_duration,
+                'call_at' => ($call->call_at ?? $call->created_at)?->toISOString(),
+                'remarks' => $call->remarks,
+                'client_call_id' => $call->client_call_id,
+                'recording_url' => $call->recording
+                    ? route('api.renewal-call-history.recording', [
+                        'history' => $call->id,
+                    ])
+                    : null,
+                'renewal_lead' => $lead === null
+                    ? null
+                    : RenewalLeadHistoryData::from($lead),
+            ];
+        });
 
         return response()->json($histories)
             ->header('Cache-Control', 'private, no-store');

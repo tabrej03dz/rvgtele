@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\RenewalLead;
+use App\Support\RenewalLeadHistoryData;
 use App\Models\RenewalCallHistory;
 use Illuminate\Http\Request;
 
@@ -1068,33 +1069,27 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function history(
-        Request $request,
-        int $renewalLead
-    ) {
+    public function history(Request $request, int $renewalLead)
+    {
         $lead = $this->assignedLeads($request)
+            ->with(RenewalLeadHistoryData::relations())
             ->findOrFail($renewalLead);
 
         $histories = $lead->callHistories()
-
             ->where('company_id', $lead->company_id)
-
             ->with('user:id,name')
-
             ->orderByDesc('call_at')
-
             ->orderByDesc('id')
-
             ->paginate(50);
 
         $histories->through(
-            fn (RenewalCallHistory $call) =>
-                $this->historyData($call)
+            fn (RenewalCallHistory $call) => $this->historyData($call)
         );
 
         return response()->json([
             ...$histories->toArray(),
             'is_hot' => $lead->is_hot,
+            'renewal_lead' => RenewalLeadHistoryData::from($lead),
         ])->header('Cache-Control', 'private, no-store');
     }
 
