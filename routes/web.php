@@ -187,7 +187,11 @@ Route::prefix('renewal-web-reminders')
     Route::get('calling-crm', [CallingCrmController::class, 'index'])->name('calling-crm.index');
 
     Route::get('calling-crm/without-lead', [CallingCrmController::class, 'index'])
-    ->name('calling-crm.without-lead');
+        ->name('calling-crm.without-lead');
+
+    Route::delete('calling-crm/history/bulk-delete', [CallingCrmController::class, 'bulkDeleteHistory'])
+        ->middleware('role:super_admin')
+        ->name('calling-crm.history.bulk-delete');
 
     Route::patch('calling-crm/leads/{lead}/hot', [CallingCrmController::class, 'updateHot'])
         ->whereNumber('lead')
