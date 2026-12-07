@@ -186,6 +186,9 @@ Route::prefix('renewal-web-reminders')
 
     Route::get('calling-crm', [CallingCrmController::class, 'index'])->name('calling-crm.index');
 
+    Route::get('calling-crm/without-lead', [CallingCrmController::class, 'index'])
+    ->name('calling-crm.without-lead');
+
     Route::patch('calling-crm/leads/{lead}/hot', [CallingCrmController::class, 'updateHot'])
         ->whereNumber('lead')
         ->name('calling-crm.hot.update');

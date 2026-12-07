@@ -91,9 +91,22 @@ class CallingCrmController extends Controller
             ],
         ]);
 
+        $withoutLead = $request->routeIs('calling-crm.without-lead');
+        $reportRoute = $withoutLead ? 'calling-crm.without-lead' : 'calling-crm.index';
+
+        if (!$withoutLead && $request->boolean('without_lead')) {
+            return redirect()->route(
+                'calling-crm.without-lead',
+                $request->only([
+                    'search', 'status', 'user_id', 'date_range', 'date_from', 'date_to',
+                    'call_source', 'direction', 'call_type', 'per_page',
+                ])
+            );
+        }
+
         $search = trim($filters['search'] ?? '');
 
-        $categoryId = $filters['category'] ?? null;
+        $categoryId = $withoutLead ? null : ($filters['category'] ?? null);
 
         $selectedStatus = $this->normalizeStatus(
             $filters['status'] ?? null
@@ -103,7 +116,6 @@ class CallingCrmController extends Controller
 
         $callSource = $filters['call_source'] ?? 'all';
 
-        $withoutLead = $request->boolean('without_lead');
 
         $perPage = (int) (
             $filters['per_page'] ?? self::DEFAULT_PER_PAGE
@@ -157,6 +169,12 @@ class CallingCrmController extends Controller
         */
 
         $baseQuery = CallHistory::query();
+
+        if ($withoutLead) {
+            $baseQuery->whereNull('call_histories.lead_id');
+        } else {
+            $baseQuery->whereNotNull('call_histories.lead_id');
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -296,11 +314,11 @@ class CallingCrmController extends Controller
 
         $query = clone $baseQuery;
 
-        if (!empty($filters['hot_only'])) {
+        if (!$withoutLead && !empty($filters['hot_only'])) {
             $query->whereHas('lead', fn (Builder $lead) => $lead->where('temperature', 'hot'));
         }
 
-        if (!empty($filters['lead_id'])) {
+        if (!$withoutLead && !empty($filters['lead_id'])) {
 
             $query->where(
                 'call_histories.lead_id',
@@ -423,19 +441,6 @@ class CallingCrmController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Calls Without Lead
-        |--------------------------------------------------------------------------
-        */
-
-        if ($withoutLead) {
-
-            $query->whereNull(
-                'call_histories.lead_id'
-            );
-        }
-
-        /*
-        |--------------------------------------------------------------------------
         | Date Range Filter
         |--------------------------------------------------------------------------
         */
@@ -494,7 +499,7 @@ class CallingCrmController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        if ($request->boolean('export_leads')) {
+        if (!$withoutLead && $request->boolean('export_leads')) {
 
             $contactsQuery = Lead::query()
                 ->whereIn(
@@ -534,6 +539,27 @@ class CallingCrmController extends Controller
         | Load Relations
         |--------------------------------------------------------------------------
         */
+
+        if (!$withoutLead) {
+            $rankedCalls = (clone $query)
+                ->reorder()
+                ->select('call_histories.id')
+                ->selectRaw(
+                    'ROW_NUMBER() OVER (
+                        PARTITION BY call_histories.lead_id
+                        ORDER BY COALESCE(call_histories.call_at, call_histories.created_at) DESC,
+                            call_histories.id DESC
+                    ) AS lead_row_number'
+                );
+
+            $query = CallHistory::query()->whereIn(
+                'call_histories.id',
+                DB::query()
+                    ->fromSub($rankedCalls->toBase(), 'ranked_calls')
+                    ->select('ranked_calls.id')
+                    ->where('ranked_calls.lead_row_number', 1)
+            );
+        }
 
         $query->with([
 
@@ -616,7 +642,9 @@ class CallingCrmController extends Controller
 
         return view('calling-crm.index', [
 
-            'title' => 'Call History',
+            'title' => $withoutLead ? 'Calls Without Lead' : 'Calling Leads',
+            'reportRoute' => $reportRoute,
+            'canDeleteHistory' => $isSuperAdmin && $user->is_active,
 
             'histories' => $histories,
 
@@ -715,35 +743,58 @@ class CallingCrmController extends Controller
     }
 
     public function updateHot(Request $request, int $lead)
-{
-    $user = $request->user();
+    {
+        $user = $request->user();
 
-    abort_unless($user->is_active && $user->can('calling-crm.view'), 403);
+        abort_unless($user->is_active && $user->can('calling-crm.view'), 403);
 
-    $validated = $request->validate([
-        'is_hot' => ['required', 'boolean'],
-    ]);
+        $validated = $request->validate([
+            'is_hot' => ['required', 'boolean'],
+        ]);
 
-    $isHot = (bool) $validated['is_hot'];
+        $isHot = (bool) $validated['is_hot'];
 
-    DB::transaction(function () use ($user, $lead, $isHot): void {
-        $query = Lead::query();
+        DB::transaction(function () use ($user, $lead, $isHot): void {
+            $query = Lead::query();
 
-        if (!$user->hasRole('super_admin')) {
-            $query->where('company_id', $user->company_id)
-                ->where('assigned_to', $user->id);
-        }
+            if (!$user->hasRole('super_admin')) {
+                $query->where('company_id', $user->company_id)
+                    ->where('assigned_to', $user->id);
+            }
 
-        $item = $query->lockForUpdate()->findOrFail($lead);
+            $item = $query->lockForUpdate()->findOrFail($lead);
 
-        if ($isHot || $item->temperature === 'hot') {
-            $item->temperature = $isHot ? 'hot' : 'cold';
-            $item->save();
-        }
-    }, 5);
+            if ($isHot || $item->temperature === 'hot') {
+                $item->temperature = $isHot ? 'hot' : 'cold';
+                $item->save();
+            }
+        }, 5);
 
-    return back();
-}
+        return back();
+    }
+
+    public function bulkDeleteHistory(Request $request)
+    {
+        $user = $request->user();
+
+        abort_unless($user->is_active && $user->hasRole('super_admin'), 403);
+
+        $query = $this->visibleHistory($request);
+
+        $validated = $request->validate([
+            'history_ids' => ['required', 'array', 'min:1', 'max:500'],
+            'history_ids.*' => ['required', 'integer', 'min:1'],
+        ]);
+
+        $deleted = $query->whereKey($validated['history_ids'])->delete();
+
+        return back()->with(
+            'call_history_delete_status',
+            $deleted > 0
+                ? "{$deleted} call history record(s) deleted."
+                : 'The selected call records are no longer available.'
+        );
+    }
 
     public function historyDetails(Request $request, int $history)
     {
@@ -759,23 +810,19 @@ class CallingCrmController extends Controller
         $variants = strlen($digits) === 10
             ? array_unique([$number, $digits, '91'.$digits, '+91'.$digits, '0'.$digits])
             : array_filter([$number]);
-        $scope->where(function (Builder $q) use ($anchor, $variants) {
-            $q->where('id', $anchor->id);
-            if ($anchor->lead_id) {
-                $q->orWhere('lead_id', $anchor->lead_id);
-            }
-            if ($variants) {
-                $q->orWhere(function (Builder $numberQuery) use ($variants, $anchor) {
-                    if ($anchor->lead_id) {
-                        $numberQuery->whereNull('lead_id');
+        if ($anchor->lead_id !== null) {
+            $scope->where('lead_id', $anchor->lead_id);
+        } else {
+            $scope->whereNull('lead_id')
+                ->where(function (Builder $calls) use ($anchor, $variants) {
+                    $calls->whereKey($anchor->id);
+
+                    if ($variants !== []) {
+                        $calls->orWhereIn('mobile', $variants);
                     }
-                    $numberQuery->where(function (Builder $match) use ($variants) {
-                        $match->whereIn('mobile', $variants)
-                            ->orWhereHas('lead', fn (Builder $lead) => $lead->withTrashed()->whereIn('mobile', $variants));
-                    });
                 });
-            }
-        });
+        }
+
         $page = $scope->with('user:id,name')
             ->orderByRaw('COALESCE(call_at, created_at) DESC')->orderByDesc('id')
             ->paginate(50);

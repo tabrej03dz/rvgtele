@@ -1,6 +1,6 @@
 @extends('layouts.crm')
 
-@section('title', 'Call History')
+@section('title', $title)
 
 @section('content')
 
@@ -129,9 +129,53 @@
 
 @endphp
 
-@include('partials.hot-lead-indicator-style')
-
 <style>
+    .hot-lead-dot {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        margin-inline-start: 6px;
+        vertical-align: middle;
+        border: 1px solid #a16207;
+        border-radius: 50%;
+        background: #facc15;
+        animation: calling-crm-hot-blink 1.4s ease-in-out infinite;
+    }
+
+    @keyframes calling-crm-hot-blink {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.25; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .hot-lead-dot { animation: none; }
+    }
+
+    .cr-history-delete-toolbar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 8px 12px;
+    }
+
+    .cr-history-delete-toolbar button {
+        border-color: #b91c1c;
+        color: #b91c1c;
+    }
+
+    .cr-history-delete-toolbar button:disabled {
+        opacity: .55;
+        cursor: default;
+    }
+
+    .cr-history-select {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-inline-end: 4px;
+    }
+
 
     .calling-report {
         display: grid;
@@ -569,17 +613,17 @@
 
         <div>
 
-            <h1 class="cr-title">
-                Call History
-            </h1>
+            <h1 class="cr-title">{{ $title }}</h1>
 
             <p class="cr-subtitle">
-                All CRM and dialed calls in actual calling order.
+                {{ $withoutLead
+                    ? 'Calls with no linked lead, latest first.'
+                    : 'One row per lead. Open View History to see its calls.' }}
             </p>
 
         </div>
 
-        <a href="{{ route('calling-crm.index') }}"
+        <a href="{{ route($reportRoute) }}"
             class="cr-button">
 
             <i data-lucide="refresh-cw"
@@ -589,6 +633,11 @@
 
         </a>
 
+        @if($withoutLead)
+            <a href="{{ route('calling-crm.index') }}" class="cr-button">Back to Calling Leads</a>
+        @else
+            <a href="{{ route('calling-crm.without-lead') }}" class="cr-button">Calls Without Lead</a>
+        @endif
     </header>
 
 
@@ -645,7 +694,7 @@
 
                     @endphp
 
-                    <a href="{{ route('calling-crm.index', $params) }}#calling-leads"
+                    <a href="{{ route($reportRoute, $params) }}#calling-leads"
                         class="cr-card">
 
                         <div>
@@ -696,9 +745,9 @@
         </div>
 
         <form method="GET"
-            action="{{ route('calling-crm.index') }}">
+            action="{{ route($reportRoute) }}">
 
-            @if(!empty($filters['lead_id']))
+            @if(!$withoutLead && !empty($filters['lead_id']))
 
                 <input type="hidden"
                     name="lead_id"
@@ -724,6 +773,7 @@
 
                 </div>
 
+                @unless($withoutLead)
                 <div class="cr-field">
                     <label for="cr-hot-only">Lead Type</label>
                     <select id="cr-hot-only" name="hot_only" class="cr-input">
@@ -765,7 +815,7 @@
                     </select>
 
                 </div>
-
+                @endunless
 
                 {{-- Call Status --}}
 
@@ -1032,17 +1082,6 @@
 
             <div class="cr-actions">
 
-                <label style="display:flex; align-items:center; gap:6px; font-size:13px; margin-right:10px;">
-
-                    <input type="checkbox"
-                        name="without_lead"
-                        value="1"
-                        @checked($withoutLead)>
-
-                    Without Lead Only
-
-                </label>
-
                 <button type="submit"
                     class="cr-button cr-primary">
 
@@ -1053,6 +1092,7 @@
 
                 </button>
 
+                @unless($withoutLead)
                 <button type="submit"
                     name="export_leads"
                     value="1"
@@ -1064,8 +1104,9 @@
                     Export Leads
 
                 </button>
+                @endunless
 
-                <a href="{{ route('calling-crm.index') }}"
+                <a href="{{ route($reportRoute) }}"
                     class="cr-button">
 
                     <i data-lucide="rotate-ccw"
@@ -1093,7 +1134,7 @@
 
                 <h2 class="cr-panel-title">
 
-                    All Call History
+                    {{ $withoutLead ? 'Calls Without Lead' : 'Leads With Call History' }}
 
                 </h2>
 
@@ -1110,8 +1151,7 @@
                     of
 
                     {{ number_format($histories->total()) }}
-
-                    calls
+                    {{ $withoutLead ? 'calls' : 'leads' }}
 
                 </p>
 
@@ -1148,7 +1188,7 @@
 
             <div id="calling-inactive-users"
                 class="cr-inactive-users"
-                data-url="{{ route('calling-crm.index', $activityParams) }}"
+                data-url="{{ route($reportRoute, $activityParams) }}"
                 @if(empty($inactiveCallers)) hidden @endif>
 
                 <strong class="cr-inactive-label">
@@ -1179,6 +1219,31 @@
 
         @endif
 
+
+        @if(session('call_history_delete_status'))
+            <p class="cr-history-delete-toolbar" role="status">{{ session('call_history_delete_status') }}</p>
+        @endif
+
+        @if($canDeleteHistory)
+            @if($errors->has('history_ids') || $errors->has('history_ids.*'))
+                <p class="cr-history-delete-toolbar" role="alert">
+                    Select between 1 and 500 valid call records.
+                </p>
+            @endif
+
+            <form id="cr-delete-history-form" class="cr-history-delete-toolbar"
+                method="POST" action="{{ route('calling-crm.history.bulk-delete') }}"
+                data-inline-selection="{{ $withoutLead ? '0' : '1' }}">
+                @csrf
+                @method('DELETE')
+
+                <button type="submit" class="cr-button" disabled>Delete Selected</button>
+                <span data-delete-count aria-live="polite">0 selected</span>
+                @unless($withoutLead)
+                    <span class="cr-detail">Open View History to select individual calls.</span>
+                @endunless
+            </form>
+        @endif
 
         {{-- Main Table --}}
 
@@ -1290,6 +1355,11 @@
 
                             <td>
 
+                                @if($canDeleteHistory && $withoutLead)
+                                    <input type="checkbox" class="cr-history-select" form="cr-delete-history-form"
+                                        name="history_ids[]" value="{{ $call->id }}"
+                                        aria-label="Select call {{ $call->id }}">
+                                @endif
                                 {{ $histories->firstItem() + $loop->index }}
 
                             </td>
@@ -1593,7 +1663,7 @@
                             <td colspan="10"
                                 class="cr-empty">
 
-                                No call history found.
+                                {{ $withoutLead ? 'No unlinked calls found.' : 'No leads match the selected filters.' }}
 
                             </td>
 
@@ -1719,6 +1789,48 @@ document.addEventListener('DOMContentLoaded', function () {
     |--------------------------------------------------------------------------
     */
 
+    const deleteHistoryForm = document.getElementById('cr-delete-history-form');
+    const deleteHistoryButton = deleteHistoryForm?.querySelector('button[type="submit"]');
+    const deleteHistoryCount = deleteHistoryForm?.querySelector('[data-delete-count]');
+    const showInlineHistoryCheckboxes = deleteHistoryForm?.dataset.inlineSelection === '1';
+
+    function selectedHistoryCount() {
+        if (!deleteHistoryForm) return 0;
+
+        return Array.from(deleteHistoryForm.elements).filter(
+            input => input.name === 'history_ids[]' && input.checked
+        ).length;
+    }
+
+    function updateHistorySelection() {
+        if (!deleteHistoryForm) return;
+
+        const count = selectedHistoryCount();
+        deleteHistoryButton.disabled = count === 0 || count > 500;
+        deleteHistoryCount.textContent = count > 500
+            ? count + ' selected. Select up to 500 calls at a time.'
+            : count + ' selected';
+    }
+
+    if (deleteHistoryForm) {
+        document.addEventListener('change', event => {
+            if (event.target.form === deleteHistoryForm && event.target.name === 'history_ids[]') {
+                updateHistorySelection();
+            }
+        });
+
+        deleteHistoryForm.addEventListener('submit', event => {
+            const count = selectedHistoryCount();
+
+            if (count === 0 || count > 500
+                || !window.confirm('Permanently delete the ' + count + ' selected call record(s)?')) {
+                event.preventDefault();
+            }
+        });
+
+        updateHistorySelection();
+    }
+
     function line(parent, value, tag = 'p') {
         const el = document.createElement(tag);
         el.textContent = value;
@@ -1729,7 +1841,10 @@ document.addEventListener('DOMContentLoaded', function () {
         const {body: historyBody, more} = state;
         const version = ++state.version;
         more.hidden = true;
-        if (!append) historyBody.replaceChildren();
+        if (!append) {
+            historyBody.replaceChildren();
+            updateHistorySelection();
+        }
         historyBody.querySelectorAll(".cr-history-load-error").forEach(el => el.remove());
         state.retryAppend = true;
         const loading = line(historyBody, 'Loading call history…');
@@ -1743,6 +1858,18 @@ document.addEventListener('DOMContentLoaded', function () {
             for (const call of data.data) {
                 const entry = document.createElement('article'); entry.className = 'cr-history-entry';
                 const status = call.type === 'missed' ? 'MISSED CALL' : (call.status || '—').replaceAll('_',' ').toUpperCase();
+                if (showInlineHistoryCheckboxes) {
+                    const label = document.createElement('label');
+                    label.className = 'cr-history-select';
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.name = 'history_ids[]';
+                    checkbox.value = String(call.id);
+                    checkbox.setAttribute('form', deleteHistoryForm.id);
+                    checkbox.setAttribute('aria-label', 'Select call ' + call.id + ' for deletion');
+                    label.appendChild(checkbox);
+                    entry.appendChild(label);
+                }
                 line(entry, status + ' · ' + (call.date || '—'), 'strong');
                 const sec = call.duration == null ? null : Math.max(0, Number(call.duration) || 0);
                 const duration = sec === null ? '—' : [Math.floor(sec/3600), Math.floor(sec%3600/60), sec%60].map(n => String(n).padStart(2,'0')).join(':');
@@ -1759,6 +1886,7 @@ document.addEventListener('DOMContentLoaded', function () {
             }
             state.nextUrl = data.next_page_url; more.hidden = !state.nextUrl;
             more.textContent = "Load older calls";
+            updateHistorySelection();
         } catch (error) {
             if (version !== state.version) return;
             loading.textContent = 'Could not load history. ' + error.message;
@@ -1774,6 +1902,7 @@ document.addEventListener('DOMContentLoaded', function () {
             state.version++;
             state.body.querySelectorAll('audio').forEach(audio => audio.pause());
             state.body.replaceChildren();
+            updateHistorySelection();
             state.nextUrl = null;
             state.more.hidden = true;
             row.hidden = true;
