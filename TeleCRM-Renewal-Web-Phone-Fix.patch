@@ -1,0 +1,134 @@
+diff --git a/app/Support/CallingPhone.php b/app/Support/CallingPhone.php
+index c8adc04..a39d774 100644
+--- a/app/Support/CallingPhone.php
++++ b/app/Support/CallingPhone.php
+@@ -39,6 +39,27 @@ final class CallingPhone
+             ?? self::normalize($lead->change_number);
+     }
+ 
++    public static function renewalLabel(RenewalLead $lead, ?string $value): ?string
++    {
++        $value = trim((string) $value);
++
++        if ($value === '') {
++            return null;
++        }
++
++        $formatted = self::normalize($value);
++        if ($formatted !== null) {
++            return $formatted;
++        }
++
++        $rawNumbers = array_map(
++            static fn ($number) => trim((string) $number),
++            [$lead->phone, $lead->phone1, $lead->change_number]
++        );
++
++        return in_array($value, $rawNumbers, true) ? null : $value;
++    }
++
+     public static function whereCallable(
+         EloquentBuilder|QueryBuilder $query,
+         array $columns,
+diff --git a/resources/views/renewal-leads/index.blade.php b/resources/views/renewal-leads/index.blade.php
+index 6cf6ddd..a9a7d0c 100644
+--- a/resources/views/renewal-leads/index.blade.php
++++ b/resources/views/renewal-leads/index.blade.php
+@@ -3,6 +3,9 @@
+ @section('title', 'Renewal Leads')
+ 
+ @section('content')
++@php
++    $callingPhone = \App\Support\CallingPhone::class;
++@endphp
+ 
+ <div class="space-y-3">
+ 
+@@ -288,6 +291,12 @@
+             <tbody class="divide-y divide-slate-100">
+ 
+                 @forelse($leads as $lead)
++                    @php
++                        $phone = $callingPhone::renewal($lead);
++                        $leadName = $callingPhone::renewalLabel($lead, $lead->name);
++                        $businessName = $callingPhone::renewalLabel($lead, $lead->business_name);
++                        $customerName = $businessName ?? $leadName ?? '—';
++                    @endphp
+ 
+                     <tr class="hover:bg-slate-50">
+ 
+@@ -311,15 +320,13 @@
+ 
+                             <div class="font-semibold text-slate-900">
+ 
+-                                {{ $lead->business_name ?: $lead->name }}
++                                {{ $customerName }}
+ 
+                             </div>
+ 
+-                            <div class="text-slate-500">
+-
+-                                {{ $lead->name }}
+-
+-                            </div>
++                            @if($leadName !== null && $leadName !== $customerName && $leadName !== $phone)
++                                <div class="text-slate-500">{{ $leadName }}</div>
++                            @endif
+ 
+                             <div class="text-slate-400">
+ 
+@@ -331,7 +338,7 @@
+ 
+                         <td class="px-3 py-2">
+ 
+-                            {{ $lead->phone ?: '—' }}
++                            {{ $phone ?? ($lead->call_status === 'wrong_number' ? 'Wrong Number' : '—') }}
+ 
+                         </td>
+ 
+diff --git a/resources/views/renewal-leads/show.blade.php b/resources/views/renewal-leads/show.blade.php
+index 3aafe57..0ae80f2 100644
+--- a/resources/views/renewal-leads/show.blade.php
++++ b/resources/views/renewal-leads/show.blade.php
+@@ -3,6 +3,15 @@
+ @section('title', 'Renewal Lead Packages')
+ 
+ @section('content')
++@php
++    $callingPhone = \App\Support\CallingPhone::class;
++    $phone = $callingPhone::renewal($lead);
++    $leadName = $callingPhone::renewalLabel($lead, $lead->name);
++    $businessName = $callingPhone::renewalLabel($lead, $lead->business_name);
++    $alternatePhone = collect([$lead->phone1, $lead->change_number])
++        ->map(static fn ($number) => $callingPhone::normalize($number))
++        ->first(static fn ($number) => $number !== null && $number !== $phone);
++@endphp
+ <div class="space-y-4">
+     <a href="{{ route('renewal-leads.index') }}"
+        class="text-sm font-semibold text-blue-700 hover:underline">
+@@ -10,20 +19,20 @@
+     </a>
+ 
+     <section class="rounded-xl border border-slate-200 bg-white p-4">
+-        <h1 class="text-xl font-bold text-slate-900">{{ $lead->name ?: 'Customer' }}</h1>
++        <h1 class="text-xl font-bold text-slate-900">{{ $leadName ?? $businessName ?? 'Customer' }}</h1>
+ 
+-        @if($lead->business_name)
+-            <p class="text-sm text-slate-600">{{ $lead->business_name }}</p>
++        @if($businessName !== null && $leadName !== null && $businessName !== $leadName)
++            <p class="text-sm text-slate-600">{{ $businessName }}</p>
+         @endif
+ 
+         <dl class="mt-3 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+             <div>
+                 <dt class="text-slate-500">Phone</dt>
+-                <dd class="font-medium">{{ $lead->phone ?: '—' }}</dd>
++                <dd class="font-medium">{{ $phone ?? ($lead->call_status === 'wrong_number' ? 'Wrong Number' : '—') }}</dd>
+             </div>
+             <div>
+                 <dt class="text-slate-500">Alternate phone</dt>
+-                <dd class="font-medium">{{ $lead->phone1 ?: '—' }}</dd>
++                <dd class="font-medium">{{ $alternatePhone ?? '—' }}</dd>
+             </div>
+             <div>
+                 <dt class="text-slate-500">Email</dt>
