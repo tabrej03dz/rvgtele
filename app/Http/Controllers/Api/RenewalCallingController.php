@@ -540,7 +540,7 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
     {
         $filters = $request->validate([
             'search' => 'nullable|string|max:100',
-            'call_status' => 'nullable|string|max:255',
+            // 'call_status' => 'nullable|string|max:255',
             'is_hot' => 'sometimes|boolean',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);
@@ -569,13 +569,7 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
             });
         }
 
-        if (!empty($filters['call_status'])) {
-
-            $query->where(
-                'call_status',
-                $filters['call_status']
-            );
-        }
+        $query->where('renewal_leads.call_status', 'pending');
 
         if (array_key_exists('is_hot', $filters)) {
             $query->where('is_hot', (bool) $filters['is_hot']);
