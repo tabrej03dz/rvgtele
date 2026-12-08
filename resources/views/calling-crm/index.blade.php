@@ -1349,6 +1349,15 @@
 
         @endif
 
+        @if(session('calling_crm_sale_success'))
+            <p class="cr-lead-success" role="status">
+                {{ session('calling_crm_sale_success') }}
+            </p>
+        @endif
+
+        @error('sale')
+            <p class="cr-lead-error" role="alert">{{ $message }}</p>
+        @enderror
 
         @if(session('call_history_delete_status'))
             <p class="cr-history-delete-toolbar" role="status">{{ session('call_history_delete_status') }}</p>
@@ -1518,6 +1527,10 @@
                                             {{ $leadName }}
 
                                         </strong>
+
+                                        @if($lead?->status?->is_converted)
+                                            <span class="cr-badge cr-green">Sale</span>
+                                        @endif
 
                                         @if($lead?->temperature === 'hot')
                                             <span class="hot-lead-dot" role="img" aria-label="Hot Lead" title="Hot Lead"></span>
@@ -1806,6 +1819,19 @@
                                                     </button>
                                                 @endif
                                             @endcan
+
+                                            @if(!$lead->status?->is_converted)
+                                                <form method="POST"
+                                                    action="{{ route('calling-crm.leads.sale', ['lead' => $lead->id]) }}"
+                                                    onsubmit="return confirm('Mark this lead as sale?')">
+                                                    @csrf
+                                                    @method('PATCH')
+
+                                                    <button type="submit" class="cr-button cr-primary">
+                                                        Mark as Sale
+                                                    </button>
+                                                </form>
+                                            @endif
                                         </div>
 
                                         <dl class="cr-inline-body cr-lead-details">

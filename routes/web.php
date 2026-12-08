@@ -198,6 +198,11 @@ Route::prefix('renewal-web-reminders')
         ->middleware('permission:leads.update')
         ->name('calling-crm.leads.update');
 
+    Route::patch('calling-crm/leads/{lead}/sale', [LeadController::class, 'markAsSale'])
+        ->whereNumber('lead')
+        ->middleware('permission:leads.update')
+        ->name('calling-crm.leads.sale');
+
     Route::delete('calling-crm/history/bulk-delete', [CallingCrmController::class, 'bulkDeleteHistory'])
         ->middleware('role:super_admin')
         ->name('calling-crm.history.bulk-delete');

@@ -571,7 +571,10 @@ class CallingCrmController extends Controller
                             $calls->whereIn('call_histories.user_id', $visibleUserIds);
                         }
                     }])
-                    ->with('leadCategory:id,name');
+                    ->with([
+                        'leadCategory:id,name',
+                        'status:id,is_converted',
+                    ]);
             },
 
             'user:id,name',
