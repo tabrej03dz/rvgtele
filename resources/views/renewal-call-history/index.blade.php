@@ -13,12 +13,12 @@
         $color = fn ($s) => in_array($s,['demo_sent','interested','intrested','answered','completed','converted']) ? 'green' : (in_array($s,['missed','not_interested','rejected']) ? 'red' : (in_array($s,['not_answered','not_answer','no_answer','busy']) ? 'amber' : 'gray'));
         $duration = fn ($s) => $s === null ? '—' : sprintf('%02d:%02d:%02d',intdiv(max(0,(int)$s),3600),intdiv(max(0,(int)$s)%3600,60),max(0,(int)$s)%60);
         $cards = [
-            'demo_sent' => 'Demo Sent',
-            'total' => 'Total Calling',
-            'interested' => 'Interested',
-            'not_answered' => 'Not Answered',
-            'not_interested' => 'Not Interested',
-            'missed' => 'Missed Calls',
+            'demo_sent' => ['Demo Sent', 'green', 'send'],
+            'total' => ['Total Calling', 'blue', 'phone'],
+            'not_answered' => ['Not Answered', 'amber', 'phone-missed'],
+            'not_interested' => ['Not Interested', 'red', 'ban'],
+            'missed' => ['Missed Calls', 'red', 'phone-missed'],
+            'interested' => ['Interested', 'green', 'thumbs-up'],
         ];
         $ranges = [
             'all' => 'All Time',
@@ -34,181 +34,367 @@
     <style>
         .rch {
             display: grid;
-            gap: 10px;
-            color: #1e293b;
-            font-size: 13px;
+            gap: 16px;
+            color: #18233c;
         }
 
         .rch * {
             box-sizing: border-box;
         }
 
-        .rch [hidden] {
-            display: none!important;
-        }
-
-        .rch-panel {
-            border: 1px solid #e2e8f0;
-            border-radius: 10px;
-            background: white;
-            overflow: hidden;
-        }
-
-        .rch-head {
+        .rch .rch-header {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            gap: 8px;
             flex-wrap: wrap;
-            padding: 9px 12px;
+            gap: 12px;
         }
 
-        .rch-title {
-            font-size: 21px;
+        .rch .rch-title {
+            font-size: 24px;
             font-weight: 750;
+            margin: 0;
         }
 
-        .rch-muted {
-            font-size: 11px;
+        .rch .rch-subtitle {
+            font-size: 13px;
             color: #64748b;
+            margin: 4px 0 0;
         }
 
-        .rch-cards,.rch-filters {
+        .rch .rch-panel {
+            border: 1px solid #e1e7ef;
+            background: #fff;
+            border-radius: 12px;
+            overflow: hidden;
+        }
+
+        .rch .rch-panel-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            padding: 12px 16px;
+            gap: 10px;
+            border-bottom: 1px solid #e9eef5;
+        }
+
+        .rch .rch-panel-title {
+            font-size: 15px;
+            font-weight: 700;
+            margin: 0;
+        }
+
+        .rch .rch-cards {
             display: grid;
-            grid-template-columns: repeat(6,minmax(0,1fr));
-            gap: 8px;
-            padding: 8px 12px;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+            padding: 12px;
         }
 
-        .rch-card {
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            padding: 9px;
+        .rch .rch-card {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border: 1px solid #e3e9f1;
+            border-radius: 10px;
+            padding: 14px;
+            min-width: 0;
             text-decoration: none;
             color: inherit;
+            transition: 0.2s;
         }
 
-        .rch-card:hover {
-            border-color: #6366f1;
+        .rch .rch-card:hover {
+            border-color: #818cf8;
+            transform: translateY(-2px);
         }
 
-        .rch-count {
-            display: block;
-            font-size: 22px;
-            font-weight: 750;
-        }
-
-        .rch-field {
-            display: grid;
-            gap: 4px;
-            min-width: 0;
-        }
-
-        .rch-field label {
-            font-size: 11px;
-            font-weight: 650;
-        }
-
-        .rch-input {
-            width: 100%;
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            padding: 6px;
+        .rch .rch-card-label {
+            color: #64748b;
             font-size: 12px;
-            background: white;
+            font-weight: 600;
         }
 
-        .rch-btn {
+        .rch .rch-count {
+            display: block;
+            font-size: 25px;
+            line-height: 1.3;
+            font-weight: 750;
+            margin-top: 4px;
+        }
+
+        .rch .rch-card-icon {
+            padding: 10px;
+            border-radius: 10px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 4px;
-            padding: 6px 9px;
-            border: 1px solid #cbd5e1;
-            border-radius: 6px;
-            font-size: 11px;
-            font-weight: 650;
-            background: white;
-            color: #334155;
-            cursor: pointer;
-            text-decoration: none;
-            white-space: nowrap;
         }
 
-        .rch-primary {
-            background: #4f46e5;
-            color: white;
-            border-color: #4f46e5;
-        }
-
-        .rch-btn:disabled {
-            opacity: .5;
-            cursor: wait;
-        }
-
-        .rch-scroll {
-            overflow-x: auto;
-        }
-
-        .rch-table {
-            width: 100%;
-            min-width: 1050px;
-            border-collapse: collapse;
-            text-align: left;
-            font-size: 12px;
-        }
-
-        .rch-table th {
-            background: #f8fafc;
-            text-transform: uppercase;
-            font-size: 11px;
-            white-space: nowrap;
-        }
-
-        .rch-table td,.rch-table th {
-            padding: 8px;
-            border-bottom: 1px solid #edf1f5;
-            vertical-align: middle;
-        }
-
-        .rch-badge {
-            display: inline-flex;
-            padding: 3px 7px;
-            border-radius: 5px;
-            font-size: 11px;
-            font-weight: 650;
-            white-space: nowrap;
-        }
-
-        .rch-green {
-            background: #dcfce7;
+        .rch .rch-green {
             color: #15803d;
+            background: #dcfce7;
         }
 
-        .rch-red {
-            background: #fee2e2;
-            color: #b91c1c;
+        .rch .rch-blue {
+            color: #1d4ed8;
+            background: #dbeafe;
         }
 
-        .rch-amber {
-            background: #fef3c7;
+        .rch .rch-amber {
             color: #92400e;
+            background: #fef3c7;
         }
 
-        .rch-gray {
+        .rch .rch-red {
+            color: #b91c1c;
+            background: #fee2e2;
+        }
+
+        .rch .rch-gray {
+            color: #475569;
             background: #f1f5f9;
+        }
+
+        .rch .rch-filters {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
+            padding: 16px;
+        }
+
+        .rch .rch-field {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            min-width: 0;
+        }
+
+        .rch .rch-field label {
+            font-size: 12px;
+            font-weight: 650;
             color: #475569;
         }
 
-        .rch-blue {
-            background: #dbeafe;
-            color: #1d4ed8;
+        .rch .rch-input {
+            width: 100%;
+            border: 1px solid #dce3ec;
+            border-radius: 7px;
+            background: #fff;
+            min-height: 36px;
+            padding: 7px 10px;
+            font-size: 13px;
+            outline: none;
         }
 
-        .rch-actions {
+        .rch .rch-input:focus {
+            border-color: #6366f1;
+            box-shadow: 0 0 0 2px #6366f120;
+        }
+
+        .rch .rch-filter-actions {
             display: flex;
-            gap: 5px;
+            align-items: center;
             flex-wrap: wrap;
+            gap: 8px;
+            padding: 0 16px 16px;
+        }
+
+        .rch .rch-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            border-radius: 7px;
+            padding: 7px 11px;
+            font-size: 12px;
+            font-weight: 650;
+            border: 1px solid #dce3ec;
+            background: #fff;
+            color: #334155;
+            text-decoration: none;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+
+        .rch .rch-btn:hover {
+            background: #f1f5f9;
+        }
+
+        .rch .rch-primary {
+            background: #4f46e5;
+            border-color: #4f46e5;
+            color: #fff;
+        }
+
+        .rch .rch-primary:hover {
+            background: #4338ca;
+        }
+
+        .rch .rch-icon {
+            width: 15px;
+            height: 15px;
+        }
+
+        .rch .rch-scroll {
+            width: 100%;
+            overflow-x: auto;
+        }
+
+        .rch .rch-table {
+            width: 100%;
+            min-width: 1250px;
+            border-collapse: collapse;
+            text-align: left;
+            font-size: 13px;
+        }
+
+        .rch .rch-table th {
+            background: #f8fafc;
+            font-size: 11px;
+            font-weight: 750;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+            color: #475569;
+            padding: 12px 10px;
+            white-space: nowrap;
+        }
+
+        .rch .rch-table td {
+            border-bottom: 1px solid #edf1f6;
+            padding: 12px 10px;
+            vertical-align: middle;
+        }
+
+        .rch .rch-table tbody tr:hover {
+            background: #f8fafc;
+        }
+
+        .rch .rch-name {
+            font-weight: 650;
+            color: #1e293b;
+            display: block;
+        }
+
+        .rch .rch-muted {
+            display: block;
+            color: #64748b;
+            font-size: 11px;
+            margin-top: 3px;
+        }
+
+        .rch .rch-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 650;
+            white-space: nowrap;
+        }
+
+        .rch .rch-pagination {
+            padding: 14px;
+        }
+
+        .rch .rch-empty {
+            text-align: center;
+            padding: 40px !important;
+            color: #64748b;
+        }
+
+        .rch .rch-inactive-users {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 7px;
+            padding: 9px 14px;
+            background: #fff7ed;
+            border-bottom: 1px solid #fed7aa;
+        }
+
+        .rch .rch-inactive-users[hidden] {
+            display: none;
+        }
+
+        .rch .rch-inactive-label {
+            color: #9a3412;
+            font-size: 12px;
+        }
+
+        .rch .rch-inactive-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            padding: 0;
+            margin: 0;
+            list-style: none;
+        }
+
+        .rch .rch-inactive-name {
+            font-size: 11px;
+            padding: 4px 7px;
+            background: #ffedd5;
+            color: #9a3412;
+            border-radius: 5px;
+        }
+
+        .rch [hidden] {
+            display: none !important;
+        }
+
+        .rch { gap: 8px; }
+
+        .rch .rch-title { font-size: 20px; }
+
+        .rch .rch-panel-header { padding: 7px 12px; gap: 5px; }
+
+        .rch .rch-cards { grid-template-columns: repeat(5,minmax(0,1fr)); padding: 7px; gap: 7px; }
+
+        .rch .rch-card { padding: 8px 10px; border-radius: 7px; }
+
+        .rch .rch-count { font-size: 20px; margin-top: 1px; }
+
+        .rch .rch-card-icon { padding: 5px; }
+
+        .rch .rch-card-icon svg { width: 17px; height: 17px; }
+
+        .rch .rch-filters { grid-template-columns: repeat(6,minmax(0,1fr)); padding: 8px 12px; gap: 7px; }
+
+        .rch .rch-input { min-height: 30px; padding: 4px 7px; }
+
+        .rch .rch-filter-actions { padding: 0 12px 8px; }
+
+        .rch .rch-table { min-width: 850px; font-size: 12px; }
+
+        .rch .rch-table th, .rch .rch-table td { padding: 6px 7px; }
+
+        .rch .rch-muted { margin-top: 1px; }
+
+        .rch .rch-btn { padding: 4px 7px; font-size: 11px; }
+
+        .rch .rch-badge { padding: 2px 5px; }
+
+        .rch .rch-pagination { padding: 8px; }
+
+        .rch .rch-head,
+        .rch .rch-actions {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .rch .rch-head {
+            justify-content: space-between;
+            padding: 12px 16px;
+        }
+
+        .rch .rch-btn:disabled {
+            opacity: .55;
+            cursor: default;
         }
 
         .rch-expanded>td {
@@ -267,54 +453,49 @@
             font-size: 12px;
         }
 
-        @media(max-width:1000px) {
-            .rch-cards,.rch-filters {
-                grid-template-columns: repeat(3,minmax(0,1fr));
+        @media (max-width: 1000px) {
+            .rch .rch-cards,
+            .rch .rch-filters {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
             }
-
         }
 
-        @media(max-width:600px) {
-            .rch-cards,.rch-filters {
-                grid-template-columns: repeat(2,minmax(0,1fr));
+        @media (max-width: 540px) {
+            .rch .rch-cards,
+            .rch .rch-filters {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
             }
-
         }
     </style>
 
     <div class="rch">
-        <div class="rch-head">
+        <header class="rch-header">
             <div>
                 <h1 class="rch-title">
                     Renewal Call History
                 </h1>
-                <div class="rch-muted">
-                    Renewal customer calls and package details.
-                </div>
+                <p class="rch-subtitle">Renewal customer calls and package details.</p>
             </div>
             <div class="rch-actions">
                 <a class="rch-btn" href="{{ route('renewal-leads.index') }}">
                     Renewal Leads
                 </a>
                 <a class="rch-btn" href="{{ route('renewal-call-history.index') }}">
+                    <i data-lucide="refresh-cw" class="rch-icon" aria-hidden="true"></i>
                     Refresh
                 </a>
             </div>
-        </div>
+        </header>
         @foreach([['title'=>"Today's Calling Overview",'range'=>'today','counts'=>$todayOverview],['title'=>'Overall Calling Overview','range'=>'all','counts'=>$overallOverview]] as $section)
             <section class="rch-panel">
-                <div class="rch-head">
-                    <strong>
-                        {{ $section['title'] }}
-                    </strong>
-                    @if($section['range']==='today')
-                        <span class="rch-muted">
-                            {{ $today->format('d M Y') }}
-                        </span>
-                    @endif
+                <div class="rch-panel-header">
+                    <h2 class="rch-panel-title">{{ $section['title'] }}</h2>
+                    <span class="rch-subtitle">
+                        {{ $section['range'] === 'today' ? $today->format('d M Y, l') : 'All Time' }}
+                    </span>
                 </div>
                 <div class="rch-cards">
-                    @foreach($cards as $key=>$name)
+                    @foreach($cards as $key => [$name, $cardColor, $icon])
                         @php
                             $params = array_merge($cardFilters,['date_range'=>$section['range']]);
                             if ($key === 'missed') {
@@ -325,22 +506,25 @@
                         @endphp
 
                         <a class="rch-card" href="{{ route('renewal-call-history.index',$params) }}#renewal-call-list">
-                            <span class="rch-muted">
-                                {{ $section['range']==='today'?'Today':'Total' }} {{ $name }}
+                            <div>
+                                <span class="rch-card-label">
+                                    {{ $section['range'] === 'today' ? 'Today' : 'Total' }} {{ $name }}
+                                </span>
+                                <strong class="rch-count">
+                                    {{ number_format($section['counts'][$key] ?? 0) }}
+                                </strong>
+                            </div>
+                            <span class="rch-card-icon rch-{{ $cardColor }}">
+                                <i data-lucide="{{ $icon }}" aria-hidden="true"></i>
                             </span>
-                            <strong class="rch-count">
-                                {{ number_format($section['counts'][$key]??0) }}
-                            </strong>
                         </a>
                     @endforeach
                 </div>
             </section>
         @endforeach
         <section class="rch-panel">
-            <div class="rch-head">
-                <strong>
-                    Filter Renewal Call History
-                </strong>
+            <div class="rch-panel-header">
+                <h2 class="rch-panel-title">Filter Renewal Call History</h2>
             </div>
             <form method="GET" action="{{ route('renewal-call-history.index') }}">
                 @if(!empty($filters['renewal_lead_id']))
@@ -479,32 +663,46 @@
                         <input class="rch-input" type="number" name="per_page" min="1" max="500" value="{{ $perPage }}">
                     </div>
                 </div>
-                <div class="rch-head">
-                    <div class="rch-actions">
-                        <button class="rch-btn rch-primary" type="submit">
-                            Apply Filters
-                        </button>
-                        <a class="rch-btn" href="{{ route('renewal-call-history.index') }}">
-                            Reset
-                        </a>
-                    </div>
+                <div class="rch-filter-actions">
+                    <button class="rch-btn rch-primary" type="submit">
+                        <i data-lucide="filter" class="rch-icon" aria-hidden="true"></i>
+                        Apply Filters
+                    </button>
+                    <a class="rch-btn" href="{{ route('renewal-call-history.index') }}">Reset</a>
                 </div>
             </form>
         </section>
         <section class="rch-panel" id="renewal-call-list">
-            <div class="rch-head">
+            <div class="rch-panel-header">
                 <div>
-                    <strong>
-                        All Renewal Call History
-                    </strong>
-                    <div class="rch-muted">
+                    <h2 class="rch-panel-title">All Renewal Call History</h2>
+                    <div class="rch-subtitle">
                         Showing {{ $histories->firstItem()??0 }} – {{ $histories->lastItem()??0 }} of {{ number_format($histories->total()) }} calls
                     </div>
                 </div>
                 <span class="rch-badge rch-blue">
+                    <i data-lucide="history" class="rch-icon" aria-hidden="true"></i>
                     Latest Calls First
                 </span>
             </div>
+            @if($canFilterEmployees)
+                @php
+                    $activityParams = ['activity_only' => 1];
+                    if ($selectedUserId !== null) {
+                        $activityParams['user_id'] = $selectedUserId;
+                    }
+                @endphp
+                <div class="rch-inactive-users"
+                    data-rch-activity-url="{{ route('renewal-call-history.index', $activityParams) }}"
+                    @if(empty($inactiveCallers)) hidden @endif>
+                    <strong class="rch-inactive-label">No call logged in last 10 min</strong>
+                    <ul class="rch-inactive-list">
+                        @foreach($inactiveCallers as $caller)
+                            <li class="rch-inactive-name">{{ $caller['name'] }} · {{ $caller['duration'] }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
             <div class="rch-scroll">
                 <table class="rch-table">
                     <thead>
@@ -568,24 +766,20 @@
                                     {{ $histories->firstItem()+$loop->index }}
                                 </td>
                                 <td>
-                                    <strong>
+                                    <span class="rch-name">
                                         {{ $name }}
-                                    </strong>
-                                    @if($lead?->is_hot)
-                                        <span class="hot-lead-dot" role="img" aria-label="Hot Lead" title="Hot Lead"></span>
-                                    @endif
-                                    <div class="rch-muted">
-                                        {{ $mobile?:'—' }}
-                                    </div>
-                                    <div class="rch-muted">
-                                        {{ $lead?->city }} {{ $lead?->state }}
-                                    </div>
-                                    <span class="rch-badge rch-{{ $customerState==='Active'?'green':($customerState==='Inactive'?'red':'gray') }}">
+                                        @if($lead?->is_hot)
+                                            <span class="hot-lead-dot" role="img" aria-label="Hot Lead" title="Hot Lead"></span>
+                                        @endif
+                                    </span>
+                                    <span class="rch-muted">{{ $mobile ?: '—' }}</span>
+                                    <span class="rch-muted">{{ $lead?->city }} {{ $lead?->state }}</span>
+                                    <span class="rch-badge rch-{{ $customerState === 'Active' ? 'green' : ($customerState === 'Inactive' ? 'red' : 'gray') }}">
                                         {{ $customerState }}
                                     </span>
                                 </td>
                                 <td>
-                                    {{ $call->user?->name??'Unknown User' }}
+                                    <span class="rch-name">{{ $call->user?->name ?? 'Unknown User' }}</span>
                                 </td>
                                 <td>
                                     {{ ucfirst($call->call_type?:($call->direction?:'CRM')) }}
@@ -734,7 +928,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="11" style="text-align:center;padding:35px">
+                                <td colspan="11" class="rch-empty">
                                     No renewal call history found.
                                 </td>
                             </tr>
@@ -742,7 +936,7 @@
                     </tbody>
                 </table>
             </div>
-            <div class="rch-head">
+            <div class="rch-pagination">
                 {{ $histories->links() }}
             </div>
         </section>
@@ -812,6 +1006,42 @@
                     el.textContent = txt;
                 return el;
             }
+            const activityPanel = root.querySelector("[data-rch-activity-url]");
+            if (activityPanel) {
+                const list = activityPanel.querySelector(".rch-inactive-list");
+
+                async function refreshInactiveCallers() {
+                    try {
+                        const response = await fetch(activityPanel.dataset.rchActivityUrl, {
+                            credentials: "same-origin",
+                            cache: "no-store",
+                            headers: {
+                                Accept: "application/json",
+                                "X-Requested-With": "XMLHttpRequest"
+                            }
+                        });
+
+                        if (!response.ok)
+                            return;
+
+                        const { users } = await response.json();
+                        if (!Array.isArray(users))
+                            return;
+
+                        list.replaceChildren(...users.map(user =>
+                            node("li", user.name + " · " + user.duration, "rch-inactive-name")
+                        ));
+                        activityPanel.hidden = users.length === 0;
+                    } catch (error) {
+                        console.error("Renewal call activity refresh failed", error);
+                    } finally {
+                        window.setTimeout(refreshInactiveCallers, 30000);
+                    }
+                }
+
+                window.setTimeout(refreshInactiveCallers, 30000);
+            }
+
             async function history(url, content, append = false) {
                 const id = String(Number(content.dataset.requestId || 0) + 1);
                 content.dataset.requestId = id;

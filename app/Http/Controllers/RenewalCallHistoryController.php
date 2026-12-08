@@ -273,6 +273,7 @@ class RenewalCallHistoryController extends Controller
     {
         $filters = $request->validate([
 
+            'activity_only' => 'sometimes|boolean',
             'search' => 'nullable|string|max:255',
             'hot_only' => 'nullable|boolean',
 
@@ -384,6 +385,20 @@ class RenewalCallHistoryController extends Controller
         */
 
         $baseQuery = $this->historyQuery($request);
+
+        $inactiveCallers = $canFilterEmployees
+            ? $this->inactiveCallers($baseQuery, $companyId, $visibleUserIds, $selectedUserId, $storageTimezone)
+            : [];
+
+        if ($request->boolean('activity_only')) {
+            abort_unless($canFilterEmployees, 403);
+
+            return response()->json(
+                ['users' => $inactiveCallers],
+                200,
+                ['Cache-Control' => 'private, no-store']
+            );
+        }
 
         $users = collect();
 
@@ -853,6 +868,8 @@ class RenewalCallHistoryController extends Controller
 
             'canFilterEmployees',
 
+            'inactiveCallers',
+
             'customerStatus',
 
             'packageFilter',
@@ -875,6 +892,68 @@ class RenewalCallHistoryController extends Controller
         ));
     }
 
+
+    private function inactiveCallers(
+        Builder $historyQuery,
+        int $companyId,
+        ?array $visibleUserIds,
+        ?int $selectedUserId,
+        string $storageTimezone
+    ): array {
+        $now = CarbonImmutable::now($storageTimezone)->startOfSecond();
+        $callTime = 'COALESCE(renewal_call_histories.call_at, renewal_call_histories.created_at)';
+
+        $lastCalls = (clone $historyQuery)
+            ->select('renewal_call_histories.user_id')
+            ->selectRaw("MAX({$callTime}) AS last_call_at")
+            ->whereRaw("{$callTime} <= ?", [$now])
+            ->when($selectedUserId !== null, fn (Builder $calls) => $calls
+                ->where('renewal_call_histories.user_id', $selectedUserId))
+            ->groupBy('renewal_call_histories.user_id');
+
+        $assignedEmployees = RenewalLead::query()
+            ->where('company_id', $companyId)
+            ->whereNull('source_archived_at')
+            ->whereNotNull('assigned_to')
+            ->select('assigned_to');
+
+        return User::query()
+            ->where('users.company_id', $companyId)
+            ->where('users.is_active', true)
+            ->whereIn('users.id', $assignedEmployees)
+            ->when($visibleUserIds !== null, fn (Builder $users) => $users
+                ->whereIn('users.id', $visibleUserIds))
+            ->when($selectedUserId !== null, fn (Builder $users) => $users
+                ->whereKey($selectedUserId))
+            ->leftJoinSub($lastCalls, 'renewal_activity', 'renewal_activity.user_id', '=', 'users.id')
+            ->where(fn (Builder $users) => $users
+                ->whereNull('renewal_activity.last_call_at')
+                ->orWhere('renewal_activity.last_call_at', '<', $now->subMinutes(10)))
+            ->orderBy('users.name')
+            ->orderBy('users.id')
+            ->toBase()
+            ->get(['users.id', 'users.name', 'renewal_activity.last_call_at'])
+            ->map(function (object $employee) use ($now, $storageTimezone): array {
+                $duration = 'No call logged yet';
+
+                if ($employee->last_call_at !== null) {
+                    $lastCall = CarbonImmutable::parse($employee->last_call_at, $storageTimezone);
+                    $totalMinutes = intdiv($now->getTimestamp() - $lastCall->getTimestamp(), 60);
+                    $hours = intdiv($totalMinutes, 60);
+                    $minutes = $totalMinutes % 60;
+
+                    $duration = $hours > 0
+                        ? "{$hours} hr {$minutes} min"
+                        : "{$minutes} min";
+                }
+
+                return [
+                    'name' => $employee->name,
+                    'duration' => $duration,
+                ];
+            })
+            ->all();
+    }
 
     public function updateHot(Request $request, int $renewalLead)
     {
