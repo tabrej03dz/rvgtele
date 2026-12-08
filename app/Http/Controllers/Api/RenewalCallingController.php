@@ -120,6 +120,7 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
             ->where('company_id', $user->company_id)
 
             ->whereNull('source_archived_at')
+            ->where('call_status', 'pending')
 
             ->whereDoesntHave(
                 'callHistories',
