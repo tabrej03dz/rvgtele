@@ -519,7 +519,7 @@ Route::get(
 
     Route::prefix('leads')->controller(LeadApiController::class)->group(function () {
         Route::patch(
-            'leads/{lead}/sale',
+            '/{lead}/sale',
             [\App\Http\Controllers\LeadController::class, 'markAsSale']
         )
             ->whereNumber('lead')
