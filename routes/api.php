@@ -110,6 +110,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/next', 'nextLead')
             ->name('next');
 
+        Route::get('/counts', 'counts')
+            ->name('counts');
+
 
         // Packages expiring within next 30 days
         Route::get(

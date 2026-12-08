@@ -34,6 +34,108 @@ public function nextExpiredTwoMonths(Request $request)
     return $this->nextMatchingLead($request, 'expired_two_months');
 }
 
+public function counts(Request $request)
+{
+    $user = $request->user();
+
+    abort_if(
+        !$user->company_id,
+        403,
+        'Employee company is not configured.'
+    );
+
+    $now = now('Asia/Kolkata');
+
+    $count = function (string $status, ?string $expiryFilter = null) use ($user, $now): int {
+        return $this->pendingRenewalQueueQuery(
+            (int) $user->company_id,
+            $status,
+            $expiryFilter,
+            $now
+        )
+            ->where(function ($query) use ($user) {
+                $query->where('assigned_to', $user->id)
+                    ->orWhereNull('assigned_to');
+            })
+            ->count();
+    };
+
+    return response()->json([
+        'success' => true,
+        'data' => [
+            'active' => $count('active'),
+            'inactive' => $count('inactive'),
+            'expiring_in_30_days' => $count('active', 'expiring_soon'),
+            'expired_two_months' => $count('inactive', 'expired_two_months'),
+        ],
+    ])->header('Cache-Control', 'private, no-store');
+}
+
+private function pendingRenewalQueueQuery(
+    int $companyId,
+    string $status,
+    ?string $expiryFilter,
+    \Carbon\CarbonInterface $now
+): \Illuminate\Database\Eloquent\Builder {
+    $today = $now->toDateString();
+    $expiryEnd = $now->copy()->addDays(30)->toDateString();
+    $expiredCutoff = $now->copy()->subMonthsNoOverflow(2)->toDateString();
+
+    $dayStart = $now->copy()
+        ->startOfDay()
+        ->setTimezone(config('app.timezone'));
+
+    $dayEnd = $now->copy()
+        ->startOfDay()
+        ->addDay()
+        ->setTimezone(config('app.timezone'));
+
+    $query = RenewalLead::query()
+        ->where('company_id', $companyId)
+        ->whereNull('source_archived_at')
+        ->where('call_status', 'pending')
+        ->whereDoesntHave('callHistories', function ($history) use ($dayStart, $dayEnd) {
+            $history->where('call_at', '>=', $dayStart)
+                ->where('call_at', '<', $dayEnd);
+        });
+
+    $availablePackages = static function ($packages) {
+        $packages->whereNull('source_removed_at')
+            ->whereNull('source_package_deleted_at');
+    };
+
+    if ($expiryFilter === 'expiring_soon') {
+        return $query->whereHas('packages', function ($packages) use ($availablePackages, $today, $expiryEnd) {
+            $availablePackages($packages);
+
+            $packages->where('package_status', '1')
+                ->where('start_date', '<=', $today)
+                ->whereBetween('expiry_date', [$today, $expiryEnd]);
+        });
+    }
+
+    if ($expiryFilter === 'expired_two_months') {
+        return $query
+            ->whereHas('packages', function ($packages) use ($availablePackages, $expiredCutoff) {
+                $availablePackages($packages);
+
+                $packages->where('expiry_date', '<=', $expiredCutoff);
+            })
+            ->whereDoesntHave('packages', function ($packages) use ($availablePackages, $expiredCutoff) {
+                $availablePackages($packages);
+
+                $packages->where(function ($dates) use ($expiredCutoff) {
+                    $dates->where('expiry_date', '>', $expiredCutoff)
+                        ->orWhereNull('expiry_date');
+                });
+            });
+    }
+
+    return $status === 'active'
+        ? $query->where('customer_status', '1')
+        : $query->whereIn('customer_status', ['0', 'inactive']);
+}
+
 private function nextMatchingLead(Request $request, ?string $expiryFilter = null)
 {
     $user = $request->user();
@@ -67,20 +169,7 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
     */
 
     $now = now('Asia/Kolkata');
-
     $today = $now->toDateString();
-    $expiryEnd = $now->copy()->addDays(30)->toDateString();
-    $expiredCutoff = $now->copy()->subMonthsNoOverflow(2)->toDateString();
-
-    $dayStart = $now->copy()
-        ->startOfDay()
-        ->setTimezone(config('app.timezone'));
-
-    $dayEnd = $now->copy()
-        ->startOfDay()
-        ->addDay()
-        ->setTimezone(config('app.timezone'));
-
     /*
     |--------------------------------------------------------------------------
     | Get Lead and Auto Assign
@@ -91,11 +180,8 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
         $user,
         $status,
         $today,
-        $dayStart,
-        $dayEnd,
         $expiryFilter,
-        $expiryEnd,
-        $expiredCutoff
+        $now
     ) {
 
         /*
@@ -115,64 +201,12 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
         |--------------------------------------------------------------------------
         */
 
-        $query = RenewalLead::query()
-
-            ->where('company_id', $user->company_id)
-
-            ->whereNull('source_archived_at')
-            ->where('call_status', 'pending')
-
-            ->whereDoesntHave(
-                'callHistories',
-                function ($history) use (
-                    $dayStart,
-                    $dayEnd
-                ) {
-
-                    $history
-                        ->where('call_at', '>=', $dayStart)
-                        ->where('call_at', '<', $dayEnd);
-
-                }
-            );
-
-        /*
-        |--------------------------------------------------------------------------
-        | Active / Inactive Customer Filter
-        |--------------------------------------------------------------------------
-        */
-
-        // Only packages still present in the source are eligible.
-        $availablePackages = static function ($packages) {
-            $packages->whereNull('source_removed_at')
-                ->whereNull('source_package_deleted_at');
-        };
-
-        if ($expiryFilter === 'expiring_soon') {
-            $query->whereHas('packages', function ($packages) use ($availablePackages, $today, $expiryEnd) {
-                $availablePackages($packages);
-                $packages->where('package_status', '1')
-                    ->where('start_date', '<=', $today)
-                    ->whereBetween('expiry_date', [$today, $expiryEnd]);
-            });
-        } elseif ($expiryFilter === 'expired_two_months') {
-            // The customer's latest available package must have expired
-            // at least two calendar months ago, not just an old package.
-            $query->whereHas('packages', function ($packages) use ($availablePackages, $expiredCutoff) {
-                $availablePackages($packages);
-                $packages->where('expiry_date', '<=', $expiredCutoff);
-            })->whereDoesntHave('packages', function ($packages) use ($availablePackages, $expiredCutoff) {
-                $availablePackages($packages);
-                $packages->where(function ($dates) use ($expiredCutoff) {
-                    $dates->where('expiry_date', '>', $expiredCutoff)
-                        ->orWhereNull('expiry_date');
-                });
-            });
-        } elseif ($status === 'active') {
-            $query->where('customer_status', '1');
-        } else {
-            $query->whereIn('customer_status', ['0', 'inactive']);
-        }
+        $query = $this->pendingRenewalQueueQuery(
+            (int) $user->company_id,
+            $status,
+            $expiryFilter,
+            $now
+        );
 
         /*
         |--------------------------------------------------------------------------
