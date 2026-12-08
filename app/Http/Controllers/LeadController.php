@@ -3047,14 +3047,66 @@ public function index(Request $request): View
     |--------------------------------------------------------------------------
     */
 
-    public function store(
-        Request $request
-    ): RedirectResponse {
+    public function store(Request $request): RedirectResponse
+    {
+        $lead = $this->createLeadRecord(
+            $request,
+            $this->validateData($request)
+        );
 
+        return redirect()
+            ->route('leads.show', $lead)
+            ->with('success', 'Lead created successfully.');
+    }
 
+    public function storeFromCallHistory(Request $request): JsonResponse
+    {
         $companyId = $this->companyId($request);
 
-        $validated = $this->validateData($request);
+        abort_if($companyId < 1, 403, 'Employee company is not configured.');
+
+        $validated = $request->validate($this->callHistoryLeadRules($companyId));
+        $lead = $this->createLeadRecord($request, $validated);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Lead created successfully.',
+            'data' => ['id' => $lead->id],
+        ], 201);
+    }
+
+    public function updateFromCallHistory(Request $request, Lead $lead): JsonResponse
+    {
+        $this->guard($request, $lead);
+
+        $validated = $request->validate(
+            $this->callHistoryLeadRules($this->companyId($request), $lead)
+        );
+
+        $lead->update($validated);
+
+        $request->session()->flash('calling_crm_lead_updated', 'Lead updated successfully.');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Lead updated successfully.',
+        ]);
+    }
+
+    private function callHistoryLeadRules(int $companyId, ?Lead $lead = null): array
+    {
+        return [
+            ...$this->basicLeadRules($companyId, $lead),
+            'city' => ['nullable', 'string', 'max:100'],
+            'state' => ['nullable', 'string', 'max:100'],
+            'alternate_mobile' => ['nullable', 'string', 'max:20'],
+        ];
+    }
+
+    private function createLeadRecord(Request $request, array $validated): Lead
+    {
+        $companyId = $this->companyId($request);
+
         $validated['next_follow_up_at'] = now()->addHours(2);
 
 
@@ -3099,7 +3151,7 @@ public function index(Request $request): View
         $validated['temperature'] =
             $validated['temperature'] ?? 'cold';
 
-        $lead = DB::transaction(
+        return DB::transaction(
             function () use (
                 $validated,
                 $request,
@@ -3131,16 +3183,6 @@ public function index(Request $request): View
                 return $lead;
             }
         );
-
-        return redirect()
-            ->route(
-                'leads.show',
-                $lead
-            )
-            ->with(
-                'success',
-                'Lead created successfully.'
-            );
     }
 
     /*
@@ -5575,14 +5617,9 @@ public function index(Request $request): View
     //     ]);
     // }
 
-    private function validateData(
-        Request $request,
-        ?Lead $lead = null
-    ): array {
-        $companyId =
-            $this->companyId($request);
-
-        return $request->validate([
+    private function basicLeadRules(int $companyId, ?Lead $lead = null): array
+    {
+        return [
             'name' => [
                 'required',
                 'string',
@@ -5610,6 +5647,24 @@ public function index(Request $request): View
                     ),
             ],
 
+            'company_name' => [
+                'nullable',
+                'string',
+                'max:255',
+            ],
+        ];
+    }
+
+    private function validateData(
+        Request $request,
+        ?Lead $lead = null
+    ): array {
+        $companyId =
+            $this->companyId($request);
+
+        return $request->validate([
+            ...$this->basicLeadRules($companyId, $lead),
+
             'alternate_mobile' => [
                 'nullable',
                 'string',
@@ -5625,12 +5680,6 @@ public function index(Request $request): View
             'email' => [
                 'nullable',
                 'email',
-                'max:255',
-            ],
-
-            'company_name' => [
-                'nullable',
-                'string',
                 'max:255',
             ],
 

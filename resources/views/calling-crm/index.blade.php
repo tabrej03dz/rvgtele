@@ -208,6 +208,64 @@
         gap: 8px;
     }
 
+    .calling-report .cr-lead-dialog {
+        width: min(92vw, 510px);
+        border: 1px solid #e1e7ef;
+        border-radius: 12px;
+        margin: auto;
+        padding: 0;
+        max-height: 90vh;
+        overflow-y: auto;
+        background: #fff;
+        color: #18233c;
+    }
+
+    .calling-report .cr-lead-details dt {
+        font-size: 12px;
+        color: #475569;
+    }
+
+    .calling-report .cr-lead-details dd {
+        margin: 2px 0 0;
+        font-weight: 650;
+        overflow-wrap: anywhere;
+    }
+
+    .calling-report .cr-lead-dialog::backdrop {
+        background: #0f172a80;
+    }
+
+    .calling-report .cr-lead-form {
+        display: grid;
+        gap: 12px;
+        padding: 16px;
+    }
+
+    .calling-report .cr-lead-form-actions {
+        display: flex;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .calling-report .cr-lead-error,
+    .calling-report .cr-lead-success {
+        margin: 0;
+        padding: 9px 12px;
+        border-radius: 6px;
+        font-size: 13px;
+    }
+
+    .calling-report .cr-lead-error {
+        background: #fee2e2;
+        color: #991b1b;
+    }
+
+    .calling-report .cr-lead-success {
+        background: #dcfce7;
+        color: #166534;
+    }
+
     .calling-report .cr-subtitle {
         font-size: 13px;
         color: #64748b;
@@ -632,10 +690,11 @@
 
         <div class="cr-header-actions">
             @can('leads.create')
-                <a href="{{ route('leads.create') }}" class="cr-button cr-primary">
+                <button type="button" class="cr-button cr-primary" id="cr-open-lead-dialog"
+                    aria-haspopup="dialog" aria-controls="cr-lead-dialog">
                     <i data-lucide="plus" class="cr-icon" aria-hidden="true"></i>
                     Add Lead
-                </a>
+                </button>
             @endcan
 
             <a href="{{ route($reportRoute) }}" class="cr-button">
@@ -651,6 +710,66 @@
         </div>
     </header>
 
+
+    @canany(['leads.create', 'leads.update'])
+        <div id="cr-lead-success" class="cr-lead-success" role="status"
+            @if(!session('calling_crm_lead_updated')) hidden @endif>{{ session('calling_crm_lead_updated') }}</div>
+
+        <dialog id="cr-lead-dialog" class="cr-lead-dialog" aria-labelledby="cr-lead-dialog-title">
+            <div class="cr-panel-header">
+                <h2 id="cr-lead-dialog-title" class="cr-panel-title">Add Lead</h2>
+            </div>
+
+            <form id="cr-lead-form" class="cr-lead-form"
+                action="{{ route('calling-crm.leads.store') }}" method="POST">
+                @csrf
+                <input type="hidden" name="_method" value="PATCH" disabled>
+
+                <div class="cr-lead-error" role="alert" hidden data-lead-error></div>
+
+                <div class="cr-field">
+                    <label for="cr-lead-name">Lead Name *</label>
+                    <input id="cr-lead-name" class="cr-input" name="name" type="text"
+                        maxlength="255" autocomplete="name" required autofocus>
+                </div>
+
+                <div class="cr-field">
+                    <label for="cr-lead-company">Company Name</label>
+                    <input id="cr-lead-company" class="cr-input" name="company_name" type="text"
+                        maxlength="255" autocomplete="organization">
+                </div>
+
+                <div class="cr-field">
+                    <label for="cr-lead-mobile">Mobile Number *</label>
+                    <input id="cr-lead-mobile" class="cr-input" name="mobile" type="tel"
+                        maxlength="20" autocomplete="tel" required>
+                </div>
+
+                <div class="cr-field">
+                    <label for="cr-lead-city">City</label>
+                    <input id="cr-lead-city" class="cr-input" name="city" type="text"
+                        maxlength="100" autocomplete="address-level2">
+                </div>
+
+                <div class="cr-field">
+                    <label for="cr-lead-state">State</label>
+                    <input id="cr-lead-state" class="cr-input" name="state" type="text"
+                        maxlength="100" autocomplete="address-level1">
+                </div>
+
+                <div class="cr-field">
+                    <label for="cr-lead-alternate-mobile">Alternate Mobile Number</label>
+                    <input id="cr-lead-alternate-mobile" class="cr-input" name="alternate_mobile"
+                        type="tel" maxlength="20">
+                </div>
+
+                <div class="cr-lead-form-actions">
+                    <button type="button" class="cr-button" data-lead-cancel>Cancel</button>
+                    <button type="submit" class="cr-button cr-primary">Save Lead</button>
+                </div>
+            </form>
+        </dialog>
+    @endcanany
 
     {{-- Calling Overview Cards --}}
 
@@ -1322,6 +1441,9 @@
                             $categoryName = $lead?->leadCategory?->name
                                 ?: '—';
 
+                            $canShowLeadDetails = $lead && !$lead->trashed()
+                                && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id);
+
                             $callStatus = (string) $call->call_status;
 
                             $latestCallType = $call->lead_id
@@ -1635,6 +1757,13 @@
                                     @endif
 
 
+                                    @if($canShowLeadDetails)
+                                        <button type="button" class="cr-button" data-lead-details-toggle
+                                            aria-expanded="false" aria-controls="cr-lead-details-{{ $call->id }}">
+                                            <span data-lead-details-label>View Details</span>
+                                        </button>
+                                    @endif
+
                                     <button type="button"
                                         class="cr-button"
                                         data-history-url="{{ route('calling-crm.history', ['history' => $call->id]) }}"
@@ -1655,6 +1784,49 @@
                             </td>
 
                         </tr>
+                        @if($canShowLeadDetails)
+                            <tr class="cr-history-row" id="cr-lead-details-{{ $call->id }}" hidden>
+                                <td colspan="10">
+                                    <div class="cr-inline-history">
+                                        <div class="cr-inline-head">
+                                            <strong>Lead Details</strong>
+
+                                            @can('leads.update')
+                                                @if((int) $lead->company_id === (int) auth()->user()->company_id)
+                                                    <button type="button" class="cr-button" data-lead-edit
+                                                        aria-haspopup="dialog" aria-controls="cr-lead-dialog"
+                                                        data-lead-update-url="{{ route('calling-crm.leads.update', ['lead' => $lead->id]) }}"
+                                                        data-name="{{ $lead->name }}"
+                                                        data-company-name="{{ $lead->company_name }}"
+                                                        data-mobile="{{ $lead->mobile }}"
+                                                        data-city="{{ $lead->city }}"
+                                                        data-state="{{ $lead->state }}"
+                                                        data-alternate-mobile="{{ $lead->alternate_mobile }}">
+                                                        Edit Lead
+                                                    </button>
+                                                @endif
+                                            @endcan
+                                        </div>
+
+                                        <dl class="cr-inline-body cr-lead-details">
+                                            @foreach([
+                                                'Lead Name' => $lead->name,
+                                                'Company Name' => $lead->company_name,
+                                                'Mobile Number' => $lead->mobile,
+                                                'City' => $lead->city,
+                                                'State' => $lead->state,
+                                                'Alternate Mobile Number' => $lead->alternate_mobile,
+                                            ] as $fieldLabel => $fieldValue)
+                                                <div>
+                                                    <dt>{{ $fieldLabel }}</dt>
+                                                    <dd>{{ filled($fieldValue) ? $fieldValue : '—' }}</dd>
+                                                </div>
+                                            @endforeach
+                                        </dl>
+                                    </div>
+                                </td>
+                            </tr>
+                        @endif
                         <tr class="cr-history-row" id="cr-inline-history-{{ $call->id }}" hidden>
                             <td colspan="10">
                                 <div class="cr-inline-history">
@@ -1717,6 +1889,128 @@
 <script>
 
 document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('[data-lead-details-toggle]').forEach(button => {
+        const panel = document.getElementById(button.getAttribute('aria-controls'));
+        const label = button.querySelector('[data-lead-details-label]');
+
+        function setExpanded(expanded) {
+            panel.hidden = !expanded;
+            button.setAttribute('aria-expanded', String(expanded));
+            label.textContent = expanded ? 'Hide Details' : 'View Details';
+        }
+
+        button.addEventListener('click', () => setExpanded(panel.hidden));
+
+        if (window.location.hash === '#' + panel.id) {
+            setExpanded(true);
+        }
+    });
+
+    const leadDialog = document.getElementById('cr-lead-dialog');
+    if (leadDialog) {
+        const openButton = document.getElementById('cr-open-lead-dialog');
+        const leadForm = document.getElementById('cr-lead-form');
+        const cancelButton = leadForm.querySelector('[data-lead-cancel]');
+        const saveButton = leadForm.querySelector('[type="submit"]');
+        const errorNotice = leadForm.querySelector('[data-lead-error]');
+        const successNotice = document.getElementById('cr-lead-success');
+
+        const dialogTitle = document.getElementById('cr-lead-dialog-title');
+        const methodInput = leadForm.elements.namedItem('_method');
+        const createUrl = leadForm.action;
+        let editingPanelId = null;
+
+        function openLeadForm(button = null) {
+            leadForm.reset();
+            const isEditing = button !== null;
+            editingPanelId = isEditing ? button.closest('tr').id : null;
+            leadForm.action = isEditing ? button.dataset.leadUpdateUrl : createUrl;
+            methodInput.disabled = !isEditing;
+            dialogTitle.textContent = isEditing ? 'Edit Lead' : 'Add Lead';
+            saveButton.textContent = isEditing ? 'Update Lead' : 'Save Lead';
+            errorNotice.hidden = true;
+
+            if (isEditing) {
+                const fields = {
+                    name: 'name',
+                    company_name: 'companyName',
+                    mobile: 'mobile',
+                    city: 'city',
+                    state: 'state',
+                    alternate_mobile: 'alternateMobile'
+                };
+
+                Object.entries(fields).forEach(([field, dataKey]) => {
+                    leadForm.elements.namedItem(field).value = button.dataset[dataKey] ?? '';
+                });
+            }
+
+            leadDialog.showModal();
+        }
+
+        openButton?.addEventListener('click', () => openLeadForm());
+        document.querySelectorAll('[data-lead-edit]').forEach(button => {
+            button.addEventListener('click', () => openLeadForm(button));
+        });
+        cancelButton.addEventListener('click', () => leadDialog.close());
+        leadDialog.addEventListener('cancel', event => {
+            if (saveButton.disabled) event.preventDefault();
+        });
+
+        leadForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            if (saveButton.disabled) return;
+
+            saveButton.disabled = true;
+            cancelButton.disabled = true;
+            saveButton.textContent = 'Saving…';
+            errorNotice.hidden = true;
+            successNotice.hidden = true;
+
+            try {
+                const response = await fetch(leadForm.action, {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: {
+                        Accept: 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: new FormData(leadForm)
+                });
+                const data = await response.json().catch(() => null);
+
+                if (!response.ok || data?.success !== true) {
+                    const validationErrors = Object.values(data?.errors ?? {}).flat();
+                    errorNotice.textContent = validationErrors.join(' ')
+                        || (response.status === 419
+                            ? 'Your session expired. Refresh the page and try again.'
+                            : response.status === 403
+                                ? (data?.message || 'You do not have permission to save this lead.')
+                                : 'Unable to save this lead. Please try again.');
+                    errorNotice.hidden = false;
+                    return;
+                }
+
+                if (editingPanelId) {
+                    window.history.replaceState(null, '', '#' + editingPanelId);
+                    window.location.reload();
+                    return;
+                }
+
+                leadForm.reset();
+                successNotice.textContent = data.message;
+                successNotice.hidden = false;
+                leadDialog.close();
+            } catch {
+                errorNotice.textContent = 'Unable to reach the server. Please try again.';
+                errorNotice.hidden = false;
+            } finally {
+                saveButton.disabled = false;
+                cancelButton.disabled = false;
+                saveButton.textContent = editingPanelId ? 'Update Lead' : 'Save Lead';
+            }
+        });
+    }
 
     /*
     |--------------------------------------------------------------------------
