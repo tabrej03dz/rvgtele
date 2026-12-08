@@ -201,6 +201,13 @@
         margin: 0;
     }
 
+    .calling-report .cr-header-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
     .calling-report .cr-subtitle {
         font-size: 13px;
         color: #64748b;
@@ -623,21 +630,25 @@
 
         </div>
 
-        <a href="{{ route($reportRoute) }}"
-            class="cr-button">
+        <div class="cr-header-actions">
+            @can('leads.create')
+                <a href="{{ route('leads.create') }}" class="cr-button cr-primary">
+                    <i data-lucide="plus" class="cr-icon" aria-hidden="true"></i>
+                    Add Lead
+                </a>
+            @endcan
 
-            <i data-lucide="refresh-cw"
-                class="cr-icon"></i>
+            <a href="{{ route($reportRoute) }}" class="cr-button">
+                <i data-lucide="refresh-cw" class="cr-icon" aria-hidden="true"></i>
+                Refresh
+            </a>
 
-            Refresh
-
-        </a>
-
-        @if($withoutLead)
-            <a href="{{ route('calling-crm.index') }}" class="cr-button">Back to Calling Leads</a>
-        @else
-            <a href="{{ route('calling-crm.without-lead') }}" class="cr-button">Calls Without Lead</a>
-        @endif
+            @if($withoutLead)
+                <a href="{{ route('calling-crm.index') }}" class="cr-button">Back to Calling Leads</a>
+            @else
+                <a href="{{ route('calling-crm.without-lead') }}" class="cr-button">Calls Without Lead</a>
+            @endif
+        </div>
     </header>
 
 
@@ -1269,7 +1280,7 @@
 
                         <th>Call Status</th>
 
-                        <th>Latest Call Status</th>
+                        <th scope="col">Latest Call Type</th>
 
                         <th>Call Date & Time</th>
 
@@ -1313,8 +1324,9 @@
 
                             $callStatus = (string) $call->call_status;
 
-                            $latestCallStatus = (string) $call->latest_call_status;
-                            $latestCallType = $call->latest_call_type;
+                            $latestCallType = $call->lead_id
+                                ? $call->latest_call_type
+                                : $call->call_type;
 
                             $dialed = $isDialedCall($call);
 
@@ -1517,11 +1529,11 @@
                             </td>
 
 
-                            {{-- Latest Call Status (all dates, same lead) --}}
+                            {{-- Latest visible history for the lead, or the standalone call type. --}}
                             <td>
-                                @if($call->lead_id && ($latestCallStatus !== '' || $latestCallType === 'missed'))
-                                    <span class="cr-badge cr-{{ $latestCallType === 'missed' ? 'red' : ($statusColors[$latestCallStatus] ?? 'gray') }}">
-                                        {{ $latestCallType === 'missed' ? 'Missed Call' : $statusLabel($latestCallStatus) }}
+                                @if($latestCallType)
+                                    <span class="cr-badge cr-{{ in_array($latestCallType, ['missed', 'rejected'], true) ? 'red' : 'blue' }}">
+                                        {{ $latestCallType === 'missed' ? 'Missed Call' : $statusLabel($latestCallType) }}
                                     </span>
                                 @else
                                     —
