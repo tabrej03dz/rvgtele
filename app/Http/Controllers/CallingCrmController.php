@@ -47,6 +47,7 @@ class CallingCrmController extends Controller
             'search' => 'nullable|string|max:255',
             
             'hot_only' => 'nullable|boolean',
+            'sales_only' => 'nullable|boolean',
             'lead_id' => 'nullable|integer|min:1',
             'category' => 'nullable|integer|min:1',
             'status' => 'nullable|string|max:255',
@@ -285,6 +286,16 @@ class CallingCrmController extends Controller
         $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
         $overallOverview['missed'] = $this->missedCalls(clone $baseQuery)->count();
 
+        $salesQuery = (clone $baseQuery)->whereHas('lead.status', function (Builder $status) {
+            $status->where('is_converted', true);
+        });
+
+        if (!$withoutLead) {
+            $overallOverview['sales'] = (clone $salesQuery)
+                ->distinct()
+                ->count('call_histories.lead_id');
+        }
+
         /*
         |--------------------------------------------------------------------------
         | Status Dropdown
@@ -312,7 +323,9 @@ class CallingCrmController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $query = clone $baseQuery;
+        $query = !$withoutLead && !empty($filters['sales_only'])
+            ? clone $salesQuery
+            : clone $baseQuery;
 
         if (!$withoutLead && !empty($filters['hot_only'])) {
             $query->whereHas('lead', fn (Builder $lead) => $lead->where('temperature', 'hot'));
@@ -658,6 +671,7 @@ class CallingCrmController extends Controller
             'users' => $users,
 
             'isSuperAdmin' => $isSuperAdmin,
+            'visibleUserIds' => $visibleUserIds,
 
             'canFilterEmployees' => $canFilterEmployees,
 

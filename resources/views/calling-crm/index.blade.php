@@ -78,6 +78,14 @@
 
     $overviewCards[] = ['key' => 'missed', 'label' => 'Missed Calls', 'status' => null, 'color' => 'red', 'icon' => 'phone-missed'];
 
+    $salesCard = [
+        'key' => 'sales',
+        'label' => 'Sales',
+        'status' => null,
+        'color' => 'green',
+        'icon' => 'badge-check',
+    ];
+
     $overviewSections = [
         [
             'title' => "Today's Calling Overview",
@@ -665,6 +673,10 @@
     .cr-history-entry { border:1px solid #e1e7ef; border-radius:8px; padding:10px; margin-bottom:8px; }
     .cr-history-entry p { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
     .cr-history-entry audio { width: min(100%, 420px); height: 36px; display:block; margin-top:6px; }
+    @media(min-width:1001px) {
+        .calling-report .cr-cards-with-sales { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    }
+
     @media(max-width:1000px){ .calling-report .cr-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } .calling-report .cr-cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
     @media(max-width:540px){ .calling-report .cr-filters,.calling-report .cr-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
@@ -803,9 +815,14 @@
 
             </div>
 
-            <div class="cr-cards">
+            @php
+                $showSalesCard = !$withoutLead && $section['range'] === 'all';
+                $sectionCards = $showSalesCard ? [...$overviewCards, $salesCard] : $overviewCards;
+            @endphp
 
-                @foreach($overviewCards as $card)
+            <div @class(['cr-cards', 'cr-cards-with-sales' => $showSalesCard])>
+
+                @foreach($sectionCards as $card)
 
                     @php
 
@@ -817,6 +834,7 @@
                         );
 
                         if ($card['key'] === 'missed') { $params['call_type'] = 'missed'; }
+                        if ($card['key'] === 'sales') { $params['sales_only'] = 1; }
                         if ($card['status'] !== null) {
 
                             $params['status'] = $card['status'];
@@ -876,6 +894,10 @@
 
         <form method="GET"
             action="{{ route($reportRoute) }}">
+
+            @if(!$withoutLead && !empty($filters['sales_only']))
+                <input type="hidden" name="sales_only" value="1">
+            @endif
 
             @if(!$withoutLead && !empty($filters['lead_id']))
 
@@ -1453,6 +1475,14 @@
                             $canShowLeadDetails = $lead && !$lead->trashed()
                                 && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id);
 
+                            $canMarkSale = $canShowLeadDetails
+                                && (int) $lead->company_id === (int) auth()->user()->company_id
+                                && !$lead->status?->is_converted
+                                && (
+                                    auth()->user()->hasAnyRole(['super_admin', 'admin'])
+                                    || in_array((int) $lead->assigned_to, $visibleUserIds ?? [], true)
+                                );
+
                             $callStatus = (string) $call->call_status;
 
                             $latestCallType = $call->lead_id
@@ -1729,6 +1759,21 @@
 
                                 <div class="cr-row-actions">
 
+                                    @can('leads.update')
+                                        @if($canMarkSale)
+                                            <form method="POST"
+                                                action="{{ route('calling-crm.leads.sale', ['lead' => $lead->id]) }}"
+                                                onsubmit="return confirm('Mark this lead as sale?')">
+                                                @csrf
+                                                @method('PATCH')
+
+                                                <button type="submit" class="cr-button cr-primary">
+                                                    Mark as Sale
+                                                </button>
+                                            </form>
+                                        @endif
+                                    @endcan
+
                                     @if(
                                         $canSetReminder
                                         && auth()->user()->can('leads.update')
@@ -1820,18 +1865,6 @@
                                                 @endif
                                             @endcan
 
-                                            @if(!$lead->status?->is_converted)
-                                                <form method="POST"
-                                                    action="{{ route('calling-crm.leads.sale', ['lead' => $lead->id]) }}"
-                                                    onsubmit="return confirm('Mark this lead as sale?')">
-                                                    @csrf
-                                                    @method('PATCH')
-
-                                                    <button type="submit" class="cr-button cr-primary">
-                                                        Mark as Sale
-                                                    </button>
-                                                </form>
-                                            @endif
                                         </div>
 
                                         <dl class="cr-inline-body cr-lead-details">
