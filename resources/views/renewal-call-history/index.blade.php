@@ -725,6 +725,9 @@
                             <th>
                                 Latest Call Status
                             </th>
+                            <th scope="col">
+                                Latest Call Type
+                            </th>
                             <th>
                                 Packages
                             </th>
@@ -795,6 +798,9 @@
                                     </span>
                                 </td>
                                 <td>
+                                    {{ $label($call->latest_call_type) }}
+                                </td>
+                                <td>
                                     {{ $packages->count() }} Packages
                                 </td>
                                 <td>
@@ -847,7 +853,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-history-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="11">
+                                <td colspan="12">
                                     <div class="rch-head">
                                         <strong>
                                             Call History — {{ $name }}
@@ -858,7 +864,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-packages-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="11">
+                                <td colspan="12">
                                     <div class="rch-head">
                                         <strong>
                                             All Packages — {{ $name }} ({{ $packages->count() }})
@@ -928,7 +934,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="11" class="rch-empty">
+                                <td colspan="12" class="rch-empty">
                                     No renewal call history found.
                                 </td>
                             </tr>
