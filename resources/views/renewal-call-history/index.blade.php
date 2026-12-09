@@ -27,6 +27,7 @@
         $cards = [
             'demo_sent' => ['Demo Sent', 'green', 'send'],
             'total' => ['Total Calling', 'blue', 'phone'],
+            'dialed' => ['Dialed Calls', 'blue', 'phone-outgoing'],
             'not_answered' => ['Not Answered', 'amber', 'phone-missed'],
             'not_interested' => ['Not Interested', 'red', 'ban'],
             'missed' => ['Missed Calls', 'red', 'phone-missed'],
@@ -522,8 +523,8 @@
                     @continue($key === 'renewed' && $section['range'] !== 'all')
                         @php
                             $params = array_merge($cardFilters,['date_range'=>$section['range']]);
-                            if ($key === 'missed') {
-                                $params['call_type'] = 'missed';
+                            if (in_array($key, ['missed', 'dialed'], true)) {
+                                $params['call_type'] = $key;
                             } elseif ($key === 'renewed') {
                                 $params['renewed_only'] = 1;
                             } elseif ($key !== 'total') {

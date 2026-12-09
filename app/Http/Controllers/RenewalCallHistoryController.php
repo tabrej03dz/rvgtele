@@ -207,9 +207,14 @@ class RenewalCallHistoryController extends Controller
             ->groupBy('call_status')
             ->pluck('total', 'call_status');
 
+        $dialedCalls = clone $query;
+        $this->filterCallType($dialedCalls, 'dialed');
+
         return [
 
             'total' => (int) $counts->sum(),
+
+            'dialed' => $dialedCalls->count(),
 
             'demo_sent' => (int) $counts->get(
                 'demo_sent',
