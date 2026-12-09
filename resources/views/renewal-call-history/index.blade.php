@@ -43,7 +43,6 @@
         ];
     @endphp
 
-
     @include('partials.hot-lead-indicator-style')
     <style>
         .rch {
@@ -258,7 +257,7 @@
 
         .rch .rch-table {
             width: 100%;
-            min-width: 760px;
+            min-width: 650px;
             border-collapse: collapse;
             text-align: left;
             font-size: 13px;
@@ -754,7 +753,6 @@
                         <tr>
                             <th scope="col">Customer</th>
                             <th scope="col">Call</th>
-                            <th scope="col">Latest Call</th>
                             <th scope="col">Timing</th>
                             <th scope="col">Reminder Remark</th>
                             <th scope="col">Actions</th>
@@ -791,8 +789,10 @@
                                 $mobile=$call->mobile?:$lead?->phone;
                                 $callDate=($call->call_at??$call->created_at)?->copy()->setTimezone($reportTimezone);
                                 $actual=$call->call_type==='missed'?'missed':$call->call_status;
-                                $latestCallType = $call->latest_call_type;
-                                $latest = $latestCallType === 'missed' ? 'missed' : $call->latest_call_status;
+                                $showCallType = !in_array($currentCallType, ['outgoing', 'crm'], true);
+                                $showCallStatus = $actual && $actual !== 'outgoing' && (
+                                    !$showCallType || $callTypeLabel($actual) !== $callTypeLabel($currentCallType)
+                                );
                                 $customerState=match((string)$lead?->customer_status){
                                     '1',
                                     'active'=>'Active',
@@ -828,29 +828,18 @@
                                 </td>
                                 <td>
                                     <div class="rch-cell-tags">
-                                        <span class="rch-badge rch-{{ $callTypeColor($currentCallType) }}">
-                                            {{ $callTypeLabel($currentCallType) }}
-                                        </span>
-                                        @if($actual)
-                                            <span class="rch-badge rch-{{ $color($actual) }}">{{ $label($actual) }}</span>
-                                        @endif
-                                    </div>
-                                    <span class="rch-muted">{{ $call->user?->name ?? 'Unknown User' }}</span>
-                                </td>
-                                <td>
-                                    <div class="rch-cell-tags">
-                                        @if($latestCallType)
-                                            <span class="rch-badge rch-{{ $callTypeColor($latestCallType) }}">
-                                                {{ $callTypeLabel($latestCallType) }}
+                                        @if($showCallType)
+                                            <span class="rch-badge rch-{{ $callTypeColor($currentCallType) }}">
+                                                {{ $callTypeLabel($currentCallType) }}
                                             </span>
                                         @endif
-                                        @if($latest)
-                                            <span class="rch-badge rch-{{ $color($latest) }}">{{ $label($latest) }}</span>
-                                        @endif
-                                        @if(!$latestCallType && !$latest)
+                                        @if($showCallStatus)
+                                            <span class="rch-badge rch-{{ $color($actual) }}">{{ $label($actual) }}</span>
+                                        @elseif(!$showCallType)
                                             <span class="rch-muted">—</span>
                                         @endif
                                     </div>
+                                    <span class="rch-muted">{{ $call->user?->name ?? 'Unknown User' }}</span>
                                 </td>
                                 <td>
                                     <span class="rch-name">{{ $callDate?->format('d M Y') ?? '—' }}</span>
@@ -912,7 +901,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-history-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="6">
+                                <td colspan="5">
                                     <div class="rch-head">
                                         <strong>
                                             Call History — {{ $name }}
@@ -923,7 +912,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-packages-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="6">
+                                <td colspan="5">
                                     <div class="rch-head">
                                         <strong>
                                             All Packages — {{ $name }} ({{ $packages->count() }})
@@ -993,7 +982,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="6" class="rch-empty">
+                                <td colspan="5" class="rch-empty">
                                     No renewal call history found.
                                 </td>
                             </tr>
@@ -1136,15 +1125,22 @@
                         const item = node("div", undefined, "rch-item");
                         item.append(node("strong", call.employee || "Unknown User"));
                         const status = call.call_type === "missed" ? "MISSED CALL" : String(call.call_status || "\u2014").replaceAll("_", " ").toUpperCase();
-                        item.append(node("div", status, "rch-badge " + (["INTERESTED", "DEMO SENT", "COMPLETED", "ANSWERED", "CONVERTED"].includes(status) ? "rch-green" : (["MISSED CALL", "NOT INTERESTED", "REJECTED"].includes(status) ? "rch-red" : "rch-amber"))));
+                        if (status !== "OUTGOING") {
+                            item.append(node("div", status, "rch-badge " + (["INTERESTED", "DEMO SENT", "COMPLETED", "ANSWERED", "CONVERTED"].includes(status) ? "rch-green" : (["MISSED CALL", "NOT INTERESTED", "REJECTED"].includes(status) ? "rch-red" : "rch-amber"))));
+                        }
                         const type = call.call_type || call.direction;
-                        if (type) {
-                            const tag = type === "dial" || type === "dialed" ? "Dialed"
+                        if (type && !["outgoing", "crm"].includes(type)) {
+                            const isDialed = type === "dial" || type === "dialed";
+                            const tag = isDialed ? "Dialed"
                                 : type.charAt(0).toUpperCase() + type.slice(1);
-                            const tagColor = type === "dial" || type === "dialed" ? "rch-blue"
+                            const tagColor = isDialed ? "rch-blue"
                                 : type === "incoming" ? "rch-green"
                                 : ["missed", "rejected"].includes(type) ? "rch-red" : "rch-gray";
-                            item.append(node("span", tag, "rch-badge " + tagColor));
+                            const alreadyShown = tag.toUpperCase() === status
+                                || (isDialed && status === "DIAL")
+                                || (type === "missed" && status === "MISSED CALL");
+                            if (!alreadyShown)
+                                item.append(node("span", tag, "rch-badge " + tagColor));
                         }
                         item.append(node("div", [call.date || "\u2014", call.mobile || "\u2014", "Duration: " + fmt(call.duration)].join(" | "), "rch-muted"));
                         if (call.remarks)
