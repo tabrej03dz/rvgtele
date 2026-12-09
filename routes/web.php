@@ -42,6 +42,7 @@ use App\Http\Controllers\RenewalLeadController;
 use App\Http\Controllers\RenewalCallHistoryController;
 use App\Http\Controllers\Api\RenewalCallReminderController;
 use App\Http\Middleware\EnsureLeadWorkType;
+use App\Http\Controllers\FrozenRenewalLeadController;
 
 
 Route::view('/', 'welcome')->name('home');
@@ -50,6 +51,16 @@ Route::get('mobile-apks/{mobileApk}/download', [MobileApkController::class, 'dow
                 ->name('mobile-apks.download');
 
 Route::middleware(['auth'])->group(function () {
+
+
+    Route::middleware('role:super_admin')
+        ->prefix('frozen-renewal-leads')
+        ->name('frozen-renewal-leads.')
+        ->controller(FrozenRenewalLeadController::class)
+        ->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/unfreeze', 'unfreeze')->name('unfreeze');
+        });
 
     /*
     |--------------------------------------------------------------------------

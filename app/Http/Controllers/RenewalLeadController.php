@@ -31,10 +31,12 @@ class RenewalLeadController extends Controller
         $canAssign = $this->canAssign($request);
 
         $query = $this->companyLeads($request)
+            ->openForCalling()
             ->whereNull('source_archived_at')
             ->with('assignedUser:id,name')
             ->withCount([
-                'packages' => fn (Builder $packages) => $packages->whereNull('source_removed_at'),
+                'packages' => fn (Builder $packages) =>
+                    $packages->whereNull('source_removed_at'),
                 'callHistories',
             ]);
 

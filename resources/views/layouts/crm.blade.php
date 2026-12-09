@@ -616,6 +616,16 @@
 
                 <div class="font-semibold text-slate-900">
 
+                    if ($isSuperAdmin && $user->is_active) {
+                        array_splice($menuGroups['Workspace'], 1, 0, [[
+                            'Frozen Renewal Leads',
+                            'frozen-renewal-leads.index',
+                            'frozen-renewal-leads.*',
+                            'leads.view',
+                            'snowflake',
+                        ]]);
+                    }
+
                     @if($isSuperAdmin)
 
                         {{
