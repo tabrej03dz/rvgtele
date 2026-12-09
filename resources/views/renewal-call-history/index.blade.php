@@ -11,6 +11,18 @@
         ];
         $label = fn ($s) => $labels[$s ?? ''] ?? ($s ? ucwords(str_replace('_',' ',$s)) : '—');
         $color = fn ($s) => in_array($s,['demo_sent','interested','intrested','answered','completed','converted']) ? 'green' : (in_array($s,['missed','not_interested','rejected']) ? 'red' : (in_array($s,['not_answered','not_answer','no_answer','busy']) ? 'amber' : 'gray'));
+        $callTypeLabel = fn ($type) => match ($type) {
+            'dial', 'dialed' => 'Dialed',
+            'missed' => 'Missed',
+            'crm' => 'CRM',
+            default => $label($type),
+        };
+        $callTypeColor = fn ($type) => match ($type) {
+            'dial', 'dialed' => 'blue',
+            'incoming' => 'green',
+            'missed', 'rejected' => 'red',
+            default => 'gray',
+        };
         $duration = fn ($s) => $s === null ? '—' : sprintf('%02d:%02d:%02d',intdiv(max(0,(int)$s),3600),intdiv(max(0,(int)$s)%3600,60),max(0,(int)$s)%60);
         $cards = [
             'demo_sent' => ['Demo Sent', 'green', 'send'],
@@ -30,6 +42,8 @@
             'custom' => 'Custom Date Range',
         ];
     @endphp
+
+    @dd('hello')
 
     @include('partials.hot-lead-indicator-style')
     <style>
@@ -245,7 +259,7 @@
 
         .rch .rch-table {
             width: 100%;
-            min-width: 1250px;
+            min-width: 760px;
             border-collapse: collapse;
             text-align: left;
             font-size: 13px;
@@ -368,7 +382,12 @@
 
         .rch .rch-filter-actions { padding: 0 12px 8px; }
 
-        .rch .rch-table { min-width: 850px; font-size: 12px; }
+        .rch .rch-table { font-size: 12px; }
+        .rch .rch-cell-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+        .rch .rch-cell-tags + .rch-muted,
+        .rch .rch-muted + .rch-cell-tags { margin-top: 4px; }
+        .rch .rch-remark { min-width: 105px; max-width: 235px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .rch .rch-table .rch-actions { max-width: 300px; gap: 4px; }
 
         .rch .rch-table th, .rch .rch-table td { padding: 6px 7px; }
 
@@ -540,17 +559,21 @@
                     <input type="hidden" name="renewal_lead_id" value="{{ $filters['renewal_lead_id'] }}">
                 @endif
 
-                <div class="rch-field">
-                    <label for="rch-renewed-only">Renewal Mark</label>
-
-                    <select id="rch-renewed-only" name="renewed_only" class="rch-input">
-                        <option value="">All Leads</option>
-                        <option value="1" @selected(!empty($filters['renewed_only']))>
-                            Renewed Only
-                        </option>
-                    </select>
-                </div>
                 <div class="rch-filters">
+                    <div class="rch-field">
+                        <label for="rch-no-leads">Lead Link</label>
+                        <select id="rch-no-leads" name="no_leads" class="rch-input">
+                            <option value="">All Calls</option>
+                            <option value="1" @selected(!empty($filters['no_leads']))>No Leads</option>
+                        </select>
+                    </div>
+                    <div class="rch-field">
+                        <label for="rch-renewed-only">Renewal Mark</label>
+                        <select id="rch-renewed-only" name="renewed_only" class="rch-input">
+                            <option value="">All Leads</option>
+                            <option value="1" @selected(!empty($filters['renewed_only']))>Renewed Only</option>
+                        </select>
+                    </div>
                     <div class="rch-field">
                         <label for="rch-hot-only">Lead Type</label>
                         <select id="rch-hot-only" name="hot_only" class="rch-input">
@@ -669,9 +692,12 @@
                             <option value="">
                                 All Call Types
                             </option>
-                            @foreach(['incoming','outgoing','missed','rejected'] as $v)
-                                <option value="{{ $v }}" @selected(request('call_type')===$v)>
-                                    {{ ucfirst($v) }}
+                            @foreach(['incoming', 'outgoing', 'dialed', 'missed', 'rejected'] as $type)
+                                <option value="{{ $type }}" @selected(
+                                    $type === request('call_type')
+                                    || ($type === 'dialed' && request('call_type') === 'dial')
+                                )>
+                                    {{ $callTypeLabel($type) }}
                                 </option>
                             @endforeach
                         </select>
@@ -727,40 +753,12 @@
                 <table class="rch-table">
                     <thead>
                         <tr>
-                            <th>
-                                #
-                            </th>
-                            <th>
-                                Customer
-                            </th>
-                            <th>
-                                Employee
-                            </th>
-                            <th>
-                                Call Type
-                            </th>
-                            <th>
-                                Call Status
-                            </th>
-                            <th>
-                                Latest Call Status
-                            </th>
-                            <th scope="col">
-                                Latest Call Type
-                            </th>
-                            <th>
-                                Packages
-                            </th>
-                            <th>
-                                Call Date &amp; Time
-                            </th>
-                            <th>
-                                Duration / Calls
-                            </th>
-                            <th>Reminder Remark</th>
-                            <th>
-                                Action
-                            </th>
+                            <th scope="col">Customer</th>
+                            <th scope="col">Call</th>
+                            <th scope="col">Latest Call</th>
+                            <th scope="col">Timing</th>
+                            <th scope="col">Reminder Remark</th>
+                            <th scope="col">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -788,11 +786,14 @@
                                     && $lead->is_renewed
                                     && $actor->hasRole('super_admin');
                                 $packages=$lead?->packages??collect();
-                                $name=$lead?->business_name?:($lead?->name?:'Customer unavailable');
+                                $name = $lead ? ($lead->business_name ?: ($lead->name ?: 'Unnamed Lead')) : 'No Leads';
+                                $location = trim(($lead?->city ?? '') . ' ' . ($lead?->state ?? ''));
+                                $currentCallType = $call->call_type ?: ($call->direction ?: 'crm');
                                 $mobile=$call->mobile?:$lead?->phone;
                                 $callDate=($call->call_at??$call->created_at)?->copy()->setTimezone($reportTimezone);
                                 $actual=$call->call_type==='missed'?'missed':$call->call_status;
-                                $latest=$call->latest_call_type==='missed'?'missed':$call->latest_call_status;
+                                $latestCallType = $call->latest_call_type;
+                                $latest = $latestCallType === 'missed' ? 'missed' : $call->latest_call_status;
                                 $customerState=match((string)$lead?->customer_status){
                                     '1',
                                     'active'=>'Active',
@@ -806,70 +807,73 @@
 
                             <tr>
                                 <td>
-                                    {{ $histories->firstItem()+$loop->index }}
-                                </td>
-                                <td>
                                     <span class="rch-name">
                                         {{ $name }}
                                         @if($lead?->is_hot)
                                             <span class="hot-lead-dot" role="img" aria-label="Hot Lead" title="Hot Lead"></span>
                                         @endif
                                     </span>
-                                    <span class="rch-muted">{{ $mobile ?: '—' }}</span>
-                                    <span class="rch-muted">{{ $lead?->city }} {{ $lead?->state }}</span>
-                                    <span class="rch-badge rch-{{ $customerState === 'Active' ? 'green' : ($customerState === 'Inactive' ? 'red' : 'gray') }}">
-                                        {{ $customerState }}
-                                    </span>
-                                    @if($lead?->is_renewed)
-                                        <span class="rch-badge rch-green">Renewed</span>
+                                    <span class="rch-muted">{{ $mobile ?: '—' }}@if($location) · {{ $location }}@endif</span>
+
+                                    @if($lead)
+                                        <div class="rch-cell-tags">
+                                            <span class="rch-badge rch-{{ $customerState === 'Active' ? 'green' : ($customerState === 'Inactive' ? 'red' : 'gray') }}">
+                                                {{ $customerState }}
+                                            </span>
+                                            @if($lead->is_renewed)
+                                                <span class="rch-badge rch-green">Renewed</span>
+                                            @endif
+                                            <span class="rch-muted">{{ $packages->count() }} {{ \Illuminate\Support\Str::plural('package', $packages->count()) }}</span>
+                                        </div>
                                     @endif
                                 </td>
                                 <td>
-                                    <span class="rch-name">{{ $call->user?->name ?? 'Unknown User' }}</span>
+                                    <div class="rch-cell-tags">
+                                        <span class="rch-badge rch-{{ $callTypeColor($currentCallType) }}">
+                                            {{ $callTypeLabel($currentCallType) }}
+                                        </span>
+                                        @if($actual)
+                                            <span class="rch-badge rch-{{ $color($actual) }}">{{ $label($actual) }}</span>
+                                        @endif
+                                    </div>
+                                    <span class="rch-muted">{{ $call->user?->name ?? 'Unknown User' }}</span>
                                 </td>
                                 <td>
-                                    {{ ucfirst($call->call_type?:($call->direction?:'CRM')) }}
-                                </td>
-                                <td>
-                                    <span class="rch-badge rch-{{ $color($actual) }}">
-                                        {{ $label($actual) }}
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="rch-badge rch-{{ $color($latest) }}">
-                                        {{ $label($latest) }}
-                                    </span>
-                                </td>
-                                <td>
-                                    {{ $label($call->latest_call_type) }}
-                                </td>
-                                <td>
-                                    {{ $packages->count() }} Packages
-                                </td>
-                                <td>
-                                    {{ $callDate?->format('d M Y')??'—' }}
-                                    <div class="rch-muted">
-                                        {{ $callDate?->format('h:i:s A') }}
+                                    <div class="rch-cell-tags">
+                                        @if($latestCallType)
+                                            <span class="rch-badge rch-{{ $callTypeColor($latestCallType) }}">
+                                                {{ $callTypeLabel($latestCallType) }}
+                                            </span>
+                                        @endif
+                                        @if($latest)
+                                            <span class="rch-badge rch-{{ $color($latest) }}">{{ $label($latest) }}</span>
+                                        @endif
+                                        @if(!$latestCallType && !$latest)
+                                            <span class="rch-muted">—</span>
+                                        @endif
                                     </div>
                                 </td>
                                 <td>
-                                    {{ $duration($call->call_duration) }}
-                                    <div class="rch-muted">
-                                        {{ $lead?->call_histories_count??1 }} Calls
-                                    </div>
+                                    <span class="rch-name">{{ $callDate?->format('d M Y') ?? '—' }}</span>
+                                    <span class="rch-muted">{{ $callDate?->format('h:i:s A') ?? '—' }}</span>
+                                    <span class="rch-muted">
+                                        {{ $duration($call->call_duration) }} · {{ $lead?->call_histories_count ?? 1 }}
+                                        {{ \Illuminate\Support\Str::plural('call', $lead?->call_histories_count ?? 1) }}
+                                    </span>
                                 </td>
                                 <td>
-                                    <div data-reminder-remark="{{ $call->renewal_lead_id }}"
-                                        style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ $call->latest_reminder_remark ?? '—' }}</div>
+                                    <div class="rch-remark" data-reminder-remark="{{ $call->renewal_lead_id }}">{{ $call->latest_reminder_remark ?? '—' }}</div>
                                 </td>
                                 <td>
                                     <div class="rch-actions">
                                         <button type="button" class="rch-btn" data-rch-toggle="history" data-id="{{ $call->id }}" data-url="{{ route('renewal-call-history.history',['history'=>$call->id]) }}" aria-expanded="false">
                                             View History
                                         </button>
-                                        <button type="button" class="rch-btn" data-rch-toggle="packages" data-id="{{ $call->id }}" aria-expanded="false">
-                                            View Packages
-                                        </button>
+                                        @if($lead)
+                                            <button type="button" class="rch-btn" data-rch-toggle="packages" data-id="{{ $call->id }}" aria-expanded="false">
+                                                View Packages
+                                            </button>
+                                        @endif
                                         @if($canMarkRenewed || $canUndoRenewed)
                                             <form method="POST"
                                                 action="{{ route($canUndoRenewed ? 'renewal-call-history.renew.undo' : 'renewal-call-history.renew.mark', ['renewalLead' => $lead->id]) }}"
@@ -909,7 +913,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-history-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="12">
+                                <td colspan="6">
                                     <div class="rch-head">
                                         <strong>
                                             Call History — {{ $name }}
@@ -920,7 +924,7 @@
                                 </td>
                             </tr>
                             <tr id="rch-packages-{{ $call->id }}" class="rch-expanded" hidden>
-                                <td colspan="12">
+                                <td colspan="6">
                                     <div class="rch-head">
                                         <strong>
                                             All Packages — {{ $name }} ({{ $packages->count() }})
@@ -990,7 +994,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="12" class="rch-empty">
+                                <td colspan="6" class="rch-empty">
                                     No renewal call history found.
                                 </td>
                             </tr>
@@ -1134,7 +1138,16 @@
                         item.append(node("strong", call.employee || "Unknown User"));
                         const status = call.call_type === "missed" ? "MISSED CALL" : String(call.call_status || "\u2014").replaceAll("_", " ").toUpperCase();
                         item.append(node("div", status, "rch-badge " + (["INTERESTED", "DEMO SENT", "COMPLETED", "ANSWERED", "CONVERTED"].includes(status) ? "rch-green" : (["MISSED CALL", "NOT INTERESTED", "REJECTED"].includes(status) ? "rch-red" : "rch-amber"))));
-                        item.append(node("div", [call.date || "\u2014", call.mobile || "\u2014", call.call_type || call.direction || "\u2014", "Duration: " + fmt(call.duration)].join(" | "), "rch-muted"));
+                        const type = call.call_type || call.direction;
+                        if (type) {
+                            const tag = type === "dial" || type === "dialed" ? "Dialed"
+                                : type.charAt(0).toUpperCase() + type.slice(1);
+                            const tagColor = type === "dial" || type === "dialed" ? "rch-blue"
+                                : type === "incoming" ? "rch-green"
+                                : ["missed", "rejected"].includes(type) ? "rch-red" : "rch-gray";
+                            item.append(node("span", tag, "rch-badge " + tagColor));
+                        }
+                        item.append(node("div", [call.date || "\u2014", call.mobile || "\u2014", "Duration: " + fmt(call.duration)].join(" | "), "rch-muted"));
                         if (call.remarks)
                             item.append(node("div", "Remarks: " + call.remarks));
                         if (call.recording_url) {
