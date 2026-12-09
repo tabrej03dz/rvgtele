@@ -277,6 +277,7 @@ class RenewalCallHistoryController extends Controller
             'activity_only' => 'sometimes|boolean',
             'search' => 'nullable|string|max:255',
             'hot_only' => 'nullable|boolean',
+            'renewed_only' => 'nullable|boolean',
 
             'user_id' => 'nullable|integer|min:1',
 
@@ -558,6 +559,16 @@ class RenewalCallHistoryController extends Controller
 
         $overallOverview = $this->overview($baseQuery);
 
+        $renewedCalls = (clone $baseQuery)->whereHas(
+            'renewalLead',
+            fn (Builder $lead) => $lead->where('is_renewed', true)
+                ->whereNull('source_archived_at')
+        );
+
+        $overallOverview['renewed'] = (clone $renewedCalls)
+            ->distinct()
+            ->count('renewal_call_histories.renewal_lead_id');
+
         $statuses = (clone $baseQuery)
             ->whereNotNull('call_status')
             ->distinct()
@@ -577,7 +588,11 @@ class RenewalCallHistoryController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $query = clone $baseQuery;
+        // $query = clone $baseQuery;
+
+        $query = !empty($filters['renewed_only'])
+            ? clone $renewedCalls
+            : clone $baseQuery;
 
         if (!empty($filters['hot_only'])) {
             $query->whereHas('renewalLead', fn (Builder $lead) => $lead->where('is_hot', true));

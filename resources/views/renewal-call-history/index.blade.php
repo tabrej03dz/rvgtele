@@ -19,6 +19,7 @@
             'not_interested' => ['Not Interested', 'red', 'ban'],
             'missed' => ['Missed Calls', 'red', 'phone-missed'],
             'interested' => ['Interested', 'green', 'thumbs-up'],
+            'renewed' => ['Renewed', 'green', 'badge-check'],
         ];
         $ranges = [
             'all' => 'All Time',
@@ -486,6 +487,11 @@
                 </a>
             </div>
         </header>
+        @if(session('renewal_mark_success'))
+            <p class="rch-badge rch-green" role="status">
+                {{ session('renewal_mark_success') }}
+            </p>
+        @endif
         @foreach([['title'=>"Today's Calling Overview",'range'=>'today','counts'=>$todayOverview],['title'=>'Overall Calling Overview','range'=>'all','counts'=>$overallOverview]] as $section)
             <section class="rch-panel">
                 <div class="rch-panel-header">
@@ -496,10 +502,13 @@
                 </div>
                 <div class="rch-cards">
                     @foreach($cards as $key => [$name, $cardColor, $icon])
+                    @continue($key === 'renewed' && $section['range'] !== 'all')
                         @php
                             $params = array_merge($cardFilters,['date_range'=>$section['range']]);
                             if ($key === 'missed') {
                                 $params['call_type'] = 'missed';
+                            } elseif ($key === 'renewed') {
+                                $params['renewed_only'] = 1;
                             } elseif ($key !== 'total') {
                                 $params['status'] = $key;
                             }
@@ -530,6 +539,17 @@
                 @if(!empty($filters['renewal_lead_id']))
                     <input type="hidden" name="renewal_lead_id" value="{{ $filters['renewal_lead_id'] }}">
                 @endif
+
+                <div class="rch-field">
+                    <label for="rch-renewed-only">Renewal Mark</label>
+
+                    <select id="rch-renewed-only" name="renewed_only" class="rch-input">
+                        <option value="">All Leads</option>
+                        <option value="1" @selected(!empty($filters['renewed_only']))>
+                            Renewed Only
+                        </option>
+                    </select>
+                </div>
                 <div class="rch-filters">
                     <div class="rch-field">
                         <label for="rch-hot-only">Lead Type</label>
@@ -800,6 +820,9 @@
                                     <span class="rch-badge rch-{{ $customerState === 'Active' ? 'green' : ($customerState === 'Inactive' ? 'red' : 'gray') }}">
                                         {{ $customerState }}
                                     </span>
+                                    @if($lead?->is_renewed)
+                                        <span class="rch-badge rch-green">Renewed</span>
+                                    @endif
                                 </td>
                                 <td>
                                     <span class="rch-name">{{ $call->user?->name ?? 'Unknown User' }}</span>
@@ -847,6 +870,19 @@
                                         <button type="button" class="rch-btn" data-rch-toggle="packages" data-id="{{ $call->id }}" aria-expanded="false">
                                             View Packages
                                         </button>
+                                        @if($canMarkRenewed || $canUndoRenewed)
+                                            <form method="POST"
+                                                action="{{ route($canUndoRenewed ? 'renewal-call-history.renew.undo' : 'renewal-call-history.renew.mark', ['renewalLead' => $lead->id]) }}"
+                                                onsubmit="return confirm('{{ $canUndoRenewed ? 'Undo renewal mark?' : 'Mark this lead as renewed?' }}')">
+
+                                                @csrf
+                                                @method('PATCH')
+
+                                                <button type="submit" class="rch-btn">
+                                                    {{ $canUndoRenewed ? 'Undo Renew' : 'Mark as Renew' }}
+                                                </button>
+                                            </form>
+                                        @endif
                                         @if($canRemind && auth()->user()->can('leads.update'))
                                             <form method="POST" action="{{ route('renewal-call-history.hot.update', ['renewalLead' => $lead->id]) }}">
                                                 @csrf
