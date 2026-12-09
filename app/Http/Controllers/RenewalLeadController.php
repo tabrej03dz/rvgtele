@@ -94,12 +94,6 @@ class RenewalLeadController extends Controller
             ? $this->assignableEmployees($request)->orderBy('name')->get(['id', 'name'])
             : collect();
 
-        $dialedCount = RenewalCallHistory::query()
-            ->where('company_id', $this->companyId($request))
-            ->whereIn('call_type', ['dialed', 'dial'])
-            ->whereIn('renewal_lead_id', (clone $query)->select('renewal_leads.id'))
-            ->count();
-
         $leads = $query->orderBy('name')
             ->orderBy('id')
             ->paginate(25)
@@ -107,7 +101,6 @@ class RenewalLeadController extends Controller
 
         return view('renewal-leads.index', compact(
             'leads',
-            'dialedCount',
             'search',
             'packageFilter',
             'customerStatusFilter',
