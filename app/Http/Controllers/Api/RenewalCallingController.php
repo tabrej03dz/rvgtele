@@ -35,7 +35,7 @@ class RenewalCallingController extends Controller
     public function counts(Request $request)
     {
         $user = $request->user();
-        abort_unless(RenewalLeadRecycling::canReceiveLeads($user), 403);
+        $this->authorizeRenewalQueue($request);
 
         $now = now('Asia/Kolkata');
 
@@ -136,7 +136,7 @@ class RenewalCallingController extends Controller
 
         $status = $validated['status'] ?? ($expiryFilter === 'expiring_soon' ? 'active' : 'inactive');
 
-        abort_unless(RenewalLeadRecycling::canReceiveLeads($user), 403);
+        $this->authorizeRenewalQueue($request);
 
         $now = now('Asia/Kolkata');
         $today = $now->toDateString();
@@ -294,7 +294,7 @@ class RenewalCallingController extends Controller
     public function index(Request $request)
     {
         $user = $request->user();
-        abort_unless(RenewalLeadRecycling::canReceiveLeads($user), 403);
+        $this->authorizeRenewalQueue($request);
 
         $filters = $request->validate([
             'search' => 'nullable|string|max:100',
@@ -736,6 +736,25 @@ class RenewalCallingController extends Controller
             'X-Content-Type-Options' => 'nosniff',
         ]);
     }
+
+    private function authorizeRenewalQueue(Request $request): void
+{
+    $user = $request->user();
+
+    abort_if(
+        (int) $user->company_id < 1,
+        403,
+        'Employee company is not configured.'
+    );
+
+    abort_unless($user->is_active, 403, 'Employee account is inactive.');
+
+    abort_unless(
+        RenewalLeadRecycling::canReceiveLeads($user),
+        403,
+        'Employee is not configured for renewal leads.'
+    );
+}
 
     private function assignedLeads(Request $request)
     {

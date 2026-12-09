@@ -38,9 +38,9 @@ class RenewalLeadRecycling
 
     public static function canReceiveLeads(User $user): bool
     {
-        return $user->is_active && $user->company_id
-            && $user->hasAnyRole(self::EMPLOYEE_ROLES)
-            && in_array($user->lead_work_type, [null, 'renewal'], true);
+        return (bool) $user->is_active
+            && (int) $user->company_id > 0
+            && $user->canWorkOnLeads('renewal');
     }
 
     public static function outcome(string $status): string
