@@ -127,12 +127,14 @@ Route::middleware('auth:sanctum')->group(function () {
             '/next-expired-two-months',
             'nextExpiredTwoMonths'
         )->name('next-expired-two-months');
+        
 
-        // Save renewal call history
-        Route::post(
-            '/{renewalLead}/call-status',
-            'callStatus'
-        )
+        // Save dialed/incoming renewal call history by phone number.
+        Route::post('/call-status', 'callStatus')
+            ->name('call-status-by-number');
+
+        // Save renewal call history or CRM feedback with a lead ID.
+        Route::post('/{renewalLead}/call-status', 'callStatus')
             ->whereNumber('renewalLead')
             ->name('call-status');
 
