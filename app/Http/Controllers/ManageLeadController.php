@@ -1268,6 +1268,7 @@ public function callOnMobile(
                     fn ($query) => $query
                         ->where('company_id', $companyId)
                         ->where('is_active', true)
+                        ->where(User::leadWorkFilter('normal'))
                 ),
             ],
             'reason' => [
@@ -1363,6 +1364,7 @@ public function callOnMobile(
                     fn ($query) => $query
                         ->where('company_id', $companyId)
                         ->where('is_active', true)
+                        ->where(User::leadWorkFilter('normal'))
                 ),
             ],
             'reason' => [
@@ -2384,7 +2386,7 @@ public function callOnMobile(
                     'id'
                 )->where(
                     function ($query) use (
-                        $companyId
+                        $companyId, $lead
                     ) {
                         $query
                             ->where(
@@ -2394,7 +2396,8 @@ public function callOnMobile(
                             ->where(
                                 'is_active',
                                 true
-                            );
+                            )
+                            ->where(User::leadWorkFilter('normal', $lead?->assigned_to));
                     }
                 ),
             ],

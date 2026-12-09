@@ -41,6 +41,7 @@ use App\Http\Controllers\CallHistoryReminderController;
 use App\Http\Controllers\RenewalLeadController;
 use App\Http\Controllers\RenewalCallHistoryController;
 use App\Http\Controllers\Api\RenewalCallReminderController;
+use App\Http\Middleware\EnsureLeadWorkType;
 
 
 Route::view('/', 'welcome')->name('home');
@@ -185,6 +186,8 @@ Route::prefix('renewal-web-reminders')
 
 
     Route::get('calling-crm', [CallingCrmController::class, 'index'])->name('calling-crm.index');
+    Route::get('calling-crm/sales', [CallingCrmController::class, 'sales'])
+    ->name('calling-crm.sales');
 
     Route::get('calling-crm/without-lead', [CallingCrmController::class, 'index'])
         ->name('calling-crm.without-lead');

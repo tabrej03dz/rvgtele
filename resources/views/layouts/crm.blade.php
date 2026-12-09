@@ -445,6 +445,14 @@
             foreach ($menuGroups as $groupName => $items) {
                 foreach ($items as $item) {
                     [$label, $routeName, $activePattern, $permissions, $icon] = $item;
+                    if ($routeName === 'renewal-leads.index' && !$user->canWorkOnLeads('renewal')) {
+                        continue;
+                    }
+
+                    if (in_array($routeName, ['leads.index', 'manage.leads.index', 'simple-leads.index'], true)
+                        && !$user->canWorkOnLeads('normal')) {
+                        continue;
+                    }
                     $canView = $isSuperAdmin;
                     $permissionList = is_string($permissions)
                         ? explode('|', $permissions)

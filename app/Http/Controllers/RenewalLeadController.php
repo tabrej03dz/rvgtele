@@ -105,6 +105,10 @@ class RenewalLeadController extends Controller
 
             : collect();
 
+        $assignableEmployees = $canAssign
+            ? $this->assignableEmployees($request)->orderBy('name')->get(['id', 'name'])
+            : collect();
+
         $leads = $query
             ->orderBy('name')
             ->orderBy('id')
@@ -117,6 +121,7 @@ class RenewalLeadController extends Controller
             'packageFilter',
             'customerStatusFilter',
             'employees',
+            'assignableEmployees',
             'canAssign'
         ));
     }
@@ -152,10 +157,7 @@ class RenewalLeadController extends Controller
             ->whereNull('source_archived_at')
             ->findOrFail($renewalLead);
 
-        $employee = User::query()
-            ->where('company_id', $this->companyId($request))
-            ->where('is_active', true)
-            ->role(['employee', 'team_leader'])
+        $employee = $this->assignableEmployees($request)
             ->findOrFail($validated['assigned_to']);
 
         if ((int) $lead->assigned_to === (int) $employee->id) {
@@ -188,10 +190,7 @@ class RenewalLeadController extends Controller
             'assigned_to' => ['required', 'integer'],
         ]);
 
-        $employee = User::query()
-            ->where('company_id', $this->companyId($request))
-            ->where('is_active', true)
-            ->role(['employee', 'team_leader'])
+        $employee = $this->assignableEmployees($request)
             ->findOrFail($validated['assigned_to']);
 
         $count = $this->companyLeads($request)
@@ -333,6 +332,16 @@ class RenewalLeadController extends Controller
         );
 
         return $companyId;
+    }
+
+    private function assignableEmployees(Request $request): Builder
+    {
+        return User::query()
+            ->where('company_id', $this->companyId($request))
+            ->where('is_active', true)
+            ->whereHas('roles', fn (Builder $roles) => $roles
+                ->whereIn('name', ['employee', 'team_leader', 'telecaller']))
+            ->where(User::leadWorkFilter('renewal'));
     }
 
     private function canAssign(Request $request): bool

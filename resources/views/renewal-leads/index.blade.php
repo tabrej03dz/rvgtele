@@ -218,7 +218,7 @@
                     Select Employee
                 </option>
 
-                @foreach($employees as $employee)
+                @foreach($assignableEmployees as $employee)
 
                     <option value="{{ $employee->id }}">
                         {{ $employee->name }}

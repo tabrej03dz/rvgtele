@@ -240,6 +240,31 @@
 
                 <label class="block">
                     <span class="mb-1.5 block text-sm font-medium text-slate-700">
+                        Lead Work Type
+                    </span>
+
+                    <select name="lead_work_type" required
+                        class="w-full rounded-lg border px-3 py-2.5 text-sm {{ $fieldClass('lead_work_type') }}">
+                        <option value="">Select lead type</option>
+
+                        <option value="normal"
+                            @selected(old('lead_work_type', $employee->lead_work_type) === 'normal')>
+                            Normal Leads
+                        </option>
+
+                        <option value="renewal"
+                            @selected(old('lead_work_type', $employee->lead_work_type) === 'renewal')>
+                            Renewal Leads
+                        </option>
+                    </select>
+
+                    @error('lead_work_type')
+                        <span class="mt-1 block text-xs text-rose-600">{{ $message }}</span>
+                    @enderror
+                </label>
+
+                <label class="block">
+                    <span class="mb-1.5 block text-sm font-medium text-slate-700">
                         Role <span class="text-rose-500">*</span>
                     </span>
 

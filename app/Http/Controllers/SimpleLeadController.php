@@ -215,6 +215,7 @@ class SimpleLeadController extends Controller
         $employees = User::query()
             ->where('company_id', $companyId)
             ->where('is_active', true)
+            ->where(User::leadWorkFilter('normal'))
             ->orderBy('name')
             ->get(['id', 'name']);
 
@@ -427,7 +428,8 @@ class SimpleLeadController extends Controller
                 'integer',
                 Rule::exists('users', 'id')
                     ->where('company_id', $companyId)
-                    ->where('is_active', true),
+                    ->where('is_active', true)
+                    ->where(User::leadWorkFilter('normal')),
             ],
         ]);
 

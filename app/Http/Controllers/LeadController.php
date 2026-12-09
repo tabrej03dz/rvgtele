@@ -3842,7 +3842,8 @@ public function index(Request $request): View
                                 ->where(
                                     'is_active',
                                     true
-                                );
+                                )
+                                ->where(User::leadWorkFilter('normal'));
                         }
                     ),
                 ],
@@ -4006,7 +4007,8 @@ public function index(Request $request): View
                                 ->where(
                                     'is_active',
                                     true
-                                );
+                                )
+                                ->where(User::leadWorkFilter('normal'));
                         }
                     ),
                 ],
@@ -5861,7 +5863,7 @@ public function index(Request $request): View
                     'id'
                 )->where(
                     function ($query) use (
-                        $companyId
+                        $companyId, $lead
                     ) {
                         $query
                             ->where(
@@ -5871,7 +5873,8 @@ public function index(Request $request): View
                             ->where(
                                 'is_active',
                                 true
-                            );
+                            )
+                            ->where(User::leadWorkFilter('normal', $lead?->assigned_to));
                     }
                 ),
             ],

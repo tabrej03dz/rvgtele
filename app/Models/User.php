@@ -42,6 +42,7 @@ use Laravel\Sanctum\HasApiTokens;
     'phone',
     'employee_code',
     'hrms_id',
+    'lead_work_type',
     'is_active',
     'password',
 ])]
@@ -79,6 +80,24 @@ class User extends Authenticatable implements PasskeyUser
     {
         return $this->belongsTo(Company::class);
     }
+
+    public function canWorkOnLeads(string $type): bool
+    {
+        return $this->lead_work_type === null
+            || $this->lead_work_type === $type
+            || $this->hasRole('super_admin');
+    }
+
+    public static function leadWorkFilter(string $type, ?int $currentAssignee = null): \Closure
+    {
+        return fn ($query) => $query->whereNull('lead_work_type')
+            ->orWhere('lead_work_type', $type)
+            ->when(
+                $currentAssignee !== null,
+                fn ($users) => $users->orWhere('id', $currentAssignee)
+            );
+    }
+
     public function branch()
     {
         return $this->belongsTo(Branch::class);

@@ -32,7 +32,15 @@ class CallingActivityController extends Controller
             'activity_at must be a recent Unix timestamp in seconds.',
         );
 
-        $renewal = ($data['lead_type'] ?? 'normal') === 'renewal';
+        $type = $data['lead_type'] ?? 'normal';
+
+        abort_unless(
+            $request->user()->canWorkOnLeads($type),
+            403,
+            'Your account is not assigned to this lead type.'
+        );
+
+        $renewal = $type === 'renewal';
         $stateTable = CallingActivityService::stateTable($renewal);
 
         DB::transaction(function () use ($request, $at, $renewal, $stateTable): void {

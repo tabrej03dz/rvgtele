@@ -3597,7 +3597,7 @@ public function index(Request $request): JsonResponse
         $this->guardCompany($request, $lead);
         $companyId = $this->companyId($request);
         $validated = $request->validate([
-            'assigned_to' => ['required', 'integer', Rule::exists('users', 'id')->where(fn($q) => $q->where('company_id', $companyId)->where('is_active', true))],
+            'assigned_to' => ['required', 'integer', Rule::exists('users', 'id')->where(fn($q) => $q->where('company_id', $companyId)->where('is_active', true)->where(User::leadWorkFilter('normal')))],
             'reason' => ['required', 'string', 'max:500'],
         ]);
 
@@ -3623,7 +3623,7 @@ public function index(Request $request): JsonResponse
             'lead_ids' => ['required', 'array', 'min:1'],
             'lead_ids.*' => ['integer', Rule::exists('leads', 'id')->where(fn($q) => $q->where('company_id', $companyId)->whereNull('deleted_at'))],
             'action' => ['required', Rule::in(['assign', 'unassign'])],
-            'assigned_to' => ['nullable', 'required_if:action,assign', 'integer', Rule::exists('users', 'id')->where(fn($q) => $q->where('company_id', $companyId)->where('is_active', true))],
+            'assigned_to' => ['nullable', 'required_if:action,assign', 'integer', Rule::exists('users', 'id')->where(fn($q) => $q->where('company_id', $companyId)->where('is_active', true)->where(User::leadWorkFilter('normal')))],
             'reason' => ['required', 'string', 'max:500'],
         ]);
 
@@ -3778,7 +3778,7 @@ public function index(Request $request): JsonResponse
             'category' => ['nullable', 'string', 'max:255'],
             'lead_source_id' => ['required', 'integer', Rule::exists('lead_sources', 'id')->where(fn($q) => $q->whereNull('company_id')->orWhere('company_id', $companyId))],
             'lead_status_id' => ['required', 'integer', Rule::exists('lead_statuses', 'id')->where(fn($q) => $q->whereNull('company_id')->orWhere('company_id', $companyId))],
-            'assigned_to' => ['nullable', 'integer', Rule::exists('users', 'id')->where(fn($q) => $q->where('company_id', $companyId)->where('is_active', true))],
+            'assigned_to' => ['nullable', 'integer', Rule::exists('users', 'id')->where(fn($q) => $q->where('company_id', $companyId)->where('is_active', true)->where(User::leadWorkFilter('normal', $lead?->assigned_to)))],
             'team_id' => ['nullable', 'integer', Rule::exists('teams', 'id')->where(fn($q) => $q->where('company_id', $companyId))],
             'pipeline_stage_id' => ['nullable', 'integer', Rule::exists('pipeline_stages', 'id')->where(fn($q) => $q->whereIn('pipeline_id', Pipeline::query()->select('id')->where('company_id', $companyId)))],
             'priority' => ['sometimes', Rule::in(['low', 'normal', 'high', 'urgent', 'hot'])],

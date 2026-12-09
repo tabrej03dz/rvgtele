@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\MobileApkController;
 use App\Http\Controllers\Api\GetMoreLeadsController;
 use App\Http\Controllers\EmployeePushController;
 use App\Http\Controllers\RenewalCallHistoryController;
+use App\Http\Middleware\EnsureLeadWorkType;
 
 
 Route::post('/login', [AuthController::class, 'login']);

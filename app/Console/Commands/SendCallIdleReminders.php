@@ -81,6 +81,7 @@ class SendCallIdleReminders extends Command
         }
 
         $employees = User::query()
+            ->where(User::leadWorkFilter($renewal ? 'renewal' : 'normal'))
             ->where('is_active', 1)
             ->whereNotNull('company_id')
             ->where('hrms_id', '>', 0)
