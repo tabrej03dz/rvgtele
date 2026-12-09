@@ -43,7 +43,6 @@
         ];
     @endphp
 
-    @dd('hello')
 
     @include('partials.hot-lead-indicator-style')
     <style>
