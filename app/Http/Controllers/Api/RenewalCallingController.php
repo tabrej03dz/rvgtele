@@ -655,252 +655,502 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
         return response()->json($leads);
     }
 
+    // public function callStatus(Request $request, ?int $renewalLead = null)
+    // {
+    //     $user = $request->user();
+    //     $companyId = (int) $user->company_id;
+
+    //     abort_unless($user->is_active && $companyId > 0, 403);
+
+    //     $input = $request->validate([
+    //         'mobile' => ['nullable', 'string', 'max:30'],
+    //         'call_status' => ['nullable', 'string', 'max:255'],
+    //         'direction' => ['nullable', 'in:incoming,outgoing'],
+    //         'call_type' => ['nullable', 'in:incoming,outgoing,missed,rejected,dialed,dial'],
+    //         'call_duration' => ['nullable', 'integer', 'min:0'],
+    //         'call_at' => ['nullable', 'date_format:Y-m-d H:i:s'],
+    //         'remarks' => ['nullable', 'string', 'max:10000'],
+    //         'client_call_id' => ['required', 'uuid'],
+    //         'recording' => [
+    //             'nullable',
+    //             'file',
+    //             'mimes:mp3,wav,m4a,ogg,webm,mp4,3gp,amr',
+    //             'max:20480',
+    //         ],
+    //     ]);
+
+    //     $callType = $input['call_type'] ?? null;
+    //     $callType = $callType === 'dial' ? 'dialed' : $callType;
+
+    //     $typeDirection = match ($callType) {
+    //         'incoming', 'missed', 'rejected' => 'incoming',
+    //         'outgoing', 'dialed' => 'outgoing',
+    //         default => null,
+    //     };
+
+    //     $direction = $input['direction'] ?? $typeDirection ?? 'outgoing';
+
+    //     if ($typeDirection !== null && $typeDirection !== $direction) {
+    //         throw ValidationException::withMessages([
+    //             'direction' => 'Direction does not match call type.',
+    //         ]);
+    //     }
+
+    //     $callType ??= $direction;
+    //     $lookupByNumber = $direction === 'incoming' || $callType === 'dialed';
+    //     $mobile = $this->normalize($input['mobile'] ?? null);
+    //     $status = strtolower(trim($input['call_status'] ?? ''));
+    //     $missedOrRejected = in_array($callType, ['missed', 'rejected'], true);
+
+    //     if ($lookupByNumber && $mobile === '') {
+    //         throw ValidationException::withMessages([
+    //             'mobile' => 'A valid mobile number is required for dialed and incoming calls.',
+    //         ]);
+    //     }
+
+    //     if (!$lookupByNumber && ($renewalLead === null || $status === '')) {
+    //         throw ValidationException::withMessages([
+    //             'call_status' => 'Use the lead ID URL and send call_status for CRM call feedback.',
+    //         ]);
+    //     }
+
+    //     $status = $missedOrRejected ? $callType : ($status ?: $callType);
+
+    //     $callAt = isset($input['call_at'])
+    //         ? Carbon::createFromFormat('Y-m-d H:i:s', $input['call_at'], 'Asia/Kolkata')
+    //             ->setTimezone(config('app.timezone'))
+    //         : null;
+
+    //     if ($callAt && $callAt->greaterThan(now()->addMinutes(5))) {
+    //         throw ValidationException::withMessages([
+    //             'call_at' => 'Call time cannot be in the future.',
+    //         ]);
+    //     }
+
+    //     $recordingPath = null;
+
+    //     try {
+    //         $result = DB::transaction(function () use (
+    //             $request,
+    //             $user,
+    //             $companyId,
+    //             $input,
+    //             $renewalLead,
+    //             $lookupByNumber,
+    //             $mobile,
+    //             $status,
+    //             $direction,
+    //             $callType,
+    //             $callAt,
+    //             $missedOrRejected,
+    //             &$recordingPath
+    //         ) {
+    //             // Use the same per-employee lock as the renewal dialer queue.
+    //             DB::table('users')
+    //                 ->where('id', $user->id)
+    //                 ->lockForUpdate()
+    //                 ->first();
+
+    //             $existing = RenewalCallHistory::query()
+    //                 ->where('company_id', $companyId)
+    //                 ->where('user_id', $user->id)
+    //                 ->where('client_call_id', $input['client_call_id'])
+    //                 ->first();
+
+    //             if ($lookupByNumber && $existing) {
+    //                 if (
+    //                     $this->normalize($existing->mobile) !== $mobile
+    //                     || $existing->direction !== $direction
+    //                 ) {
+    //                     throw ValidationException::withMessages([
+    //                         'client_call_id' => 'This call ID is already used for another call.',
+    //                     ]);
+    //                 }
+
+    //                 return ['history' => $existing, 'duplicate' => true];
+    //             }
+
+    //             if ($lookupByNumber) {
+    //                 $lead = $this->findRenewalLeadByMobile(
+    //                     $companyId,
+    //                     (int) $user->id,
+    //                     $mobile,
+    //                     $renewalLead
+    //                 );
+
+    //                 if (!$lead) {
+    //                     return null;
+    //                 }
+    //             } else {
+    //                 $lead = $this->assignedLeads($request)
+    //                     ->lockForUpdate()
+    //                     ->findOrFail($renewalLead);
+
+    //                 $mobile = $this->normalize($input['mobile'] ?? $lead->phone);
+
+    //                 $allowedNumbers = [
+    //                     $this->normalize($lead->phone),
+    //                     $this->normalize($lead->phone1),
+    //                     $this->normalize($lead->change_number),
+    //                 ];
+
+    //                 if ($mobile === '' || !in_array($mobile, $allowedNumbers, true)) {
+    //                     throw ValidationException::withMessages([
+    //                         'mobile' => 'Mobile number does not match renewal lead.',
+    //                     ]);
+    //                 }
+    //             }
+
+    //             if ($existing) {
+    //                 if (
+    //                     (int) $existing->renewal_lead_id !== (int) $lead->id
+    //                     || $this->normalize($existing->mobile) !== $mobile
+    //                     || $existing->direction !== $direction
+    //                 ) {
+    //                     throw ValidationException::withMessages([
+    //                         'client_call_id' => 'This call ID is already used for another call.',
+    //                     ]);
+    //                 }
+
+    //                 if (!in_array($existing->call_type, ['dial', 'dialed'], true)) {
+    //                     return ['history' => $existing, 'duplicate' => true];
+    //                 }
+    //             }
+
+    //             if (!$existing?->recording && $request->hasFile('recording')) {
+    //                 $stored = $request->file('recording')
+    //                     ->store('renewal_call_recordings', 'local');
+
+    //                 if (!$stored) {
+    //                     throw new \RuntimeException('Recording upload failed.');
+    //                 }
+
+    //                 $recordingPath = $stored;
+    //             }
+
+    //             $effectiveCallAt = $callAt ?? $existing?->call_at ?? now();
+    //             $history = $existing ?? new RenewalCallHistory();
+
+    //             $history->fill([
+    //                 'company_id' => $companyId,
+    //                 'renewal_lead_id' => $lead->id,
+    //                 'user_id' => $user->id,
+    //                 'mobile' => $mobile,
+    //                 'call_status' => $status,
+    //                 'direction' => $direction,
+    //                 'call_type' => $callType,
+    //                 'call_duration' => $missedOrRejected
+    //                     ? 0
+    //                     : (int) ($input['call_duration'] ?? $existing?->call_duration ?? 0),
+    //                 'call_at' => $effectiveCallAt,
+    //                 'recording' => $existing?->recording ?? $recordingPath,
+    //                 'remarks' => $input['remarks'] ?? $existing?->remarks,
+    //                 'client_call_id' => $input['client_call_id'],
+    //             ])->save();
+
+    //             if (
+    //                 !$lookupByNumber
+    //                 && (!$lead->last_called_at
+    //                     || $effectiveCallAt->greaterThanOrEqualTo($lead->last_called_at))
+    //             ) {
+    //                 $lead->update([
+    //                     'call_status' => $status,
+    //                     'last_called_at' => $effectiveCallAt,
+    //                 ]);
+    //             }
+
+    //             return ['history' => $history, 'duplicate' => false];
+    //         });
+    //     } catch (\Throwable $exception) {
+    //         if ($recordingPath) {
+    //             Storage::disk('local')->delete($recordingPath);
+    //         }
+
+    //         throw $exception;
+    //     }
+
+    //     if ($result === null) {
+    //         return response()->json([
+    //             'success' => true,
+    //             'saved' => false,
+    //             'duplicate' => false,
+    //             'reason' => 'renewal_lead_not_found',
+    //             'message' => 'Number was not found in renewal leads.',
+    //             'data' => null,
+    //         ]);
+    //     }
+
+    //     $history = $result['history'];
+    //     $history->setRelation('user', $user);
+
+    //     $data = $this->historyData($history);
+    //     unset($data['employee']);
+
+    //     $data['call_at'] = $history->call_at?->copy()
+    //         ->setTimezone('Asia/Kolkata')
+    //         ->format('Y-m-d H:i:s');
+
+    //     return response()->json([
+    //         'success' => true,
+    //         'saved' => true,
+    //         'duplicate' => $result['duplicate'],
+    //         'message' => $result['duplicate']
+    //             ? 'Renewal call already saved.'
+    //             : 'Renewal call history saved successfully.',
+    //         'data' => $data,
+    //     ]);
+    // }
+
+
+
     public function callStatus(Request $request, ?int $renewalLead = null)
-    {
-        $user = $request->user();
-        $companyId = (int) $user->company_id;
+{
+    $user = $request->user();
+    $companyId = (int) $user->company_id;
 
-        abort_unless($user->is_active && $companyId > 0, 403);
+    abort_unless($user->is_active && $companyId > 0, 403);
 
-        $input = $request->validate([
-            'mobile' => ['nullable', 'string', 'max:30'],
-            'call_status' => ['nullable', 'string', 'max:255'],
-            'direction' => ['nullable', 'in:incoming,outgoing'],
-            'call_type' => ['nullable', 'in:incoming,outgoing,missed,rejected,dialed,dial'],
-            'call_duration' => ['nullable', 'integer', 'min:0'],
-            'call_at' => ['nullable', 'date_format:Y-m-d H:i:s'],
-            'remarks' => ['nullable', 'string', 'max:10000'],
-            'client_call_id' => ['required', 'uuid'],
-            'recording' => [
-                'nullable',
-                'file',
-                'mimes:mp3,wav,m4a,ogg,webm,mp4,3gp,amr',
-                'max:20480',
-            ],
-        ]);
+    $input = $request->validate([
+        'mobile' => ['nullable', 'string', 'max:30'],
+        'call_status' => ['nullable', 'string', 'max:255'],
+        'direction' => ['nullable', 'in:incoming,outgoing'],
+        'call_type' => ['nullable', 'in:incoming,outgoing,missed,rejected,dialed,dial'],
+        'call_duration' => ['nullable', 'integer', 'min:0'],
+        'call_at' => ['nullable', 'date_format:Y-m-d H:i:s'],
+        'remarks' => ['nullable', 'string', 'max:10000'],
+        'client_call_id' => ['required', 'uuid'],
+        'save_unmatched' => ['sometimes', 'boolean'],
+        'recording' => [
+            'nullable',
+            'file',
+            'mimes:mp3,wav,m4a,ogg,webm,mp4,3gp,amr',
+            'max:20480',
+        ],
+    ]);
 
-        $callType = $input['call_type'] ?? null;
-        $callType = $callType === 'dial' ? 'dialed' : $callType;
+    $callType = $input['call_type'] ?? null;
+    $callType = $callType === 'dial' ? 'dialed' : $callType;
 
-        $typeDirection = match ($callType) {
-            'incoming', 'missed', 'rejected' => 'incoming',
-            'outgoing', 'dialed' => 'outgoing',
-            default => null,
-        };
+    $typeDirection = match ($callType) {
+        'incoming', 'missed', 'rejected' => 'incoming',
+        'outgoing', 'dialed' => 'outgoing',
+        default => null,
+    };
 
-        $direction = $input['direction'] ?? $typeDirection ?? 'outgoing';
+    $direction = $input['direction'] ?? $typeDirection ?? 'outgoing';
 
-        if ($typeDirection !== null && $typeDirection !== $direction) {
-            throw ValidationException::withMessages([
-                'direction' => 'Direction does not match call type.',
-            ]);
-        }
-
-        $callType ??= $direction;
-        $lookupByNumber = $direction === 'incoming' || $callType === 'dialed';
-        $mobile = $this->normalize($input['mobile'] ?? null);
-        $status = strtolower(trim($input['call_status'] ?? ''));
-        $missedOrRejected = in_array($callType, ['missed', 'rejected'], true);
-
-        if ($lookupByNumber && $mobile === '') {
-            throw ValidationException::withMessages([
-                'mobile' => 'A valid mobile number is required for dialed and incoming calls.',
-            ]);
-        }
-
-        if (!$lookupByNumber && ($renewalLead === null || $status === '')) {
-            throw ValidationException::withMessages([
-                'call_status' => 'Use the lead ID URL and send call_status for CRM call feedback.',
-            ]);
-        }
-
-        $status = $missedOrRejected ? $callType : ($status ?: $callType);
-
-        $callAt = isset($input['call_at'])
-            ? Carbon::createFromFormat('Y-m-d H:i:s', $input['call_at'], 'Asia/Kolkata')
-                ->setTimezone(config('app.timezone'))
-            : null;
-
-        if ($callAt && $callAt->greaterThan(now()->addMinutes(5))) {
-            throw ValidationException::withMessages([
-                'call_at' => 'Call time cannot be in the future.',
-            ]);
-        }
-
-        $recordingPath = null;
-
-        try {
-            $result = DB::transaction(function () use (
-                $request,
-                $user,
-                $companyId,
-                $input,
-                $renewalLead,
-                $lookupByNumber,
-                $mobile,
-                $status,
-                $direction,
-                $callType,
-                $callAt,
-                $missedOrRejected,
-                &$recordingPath
-            ) {
-                // Use the same per-employee lock as the renewal dialer queue.
-                DB::table('users')
-                    ->where('id', $user->id)
-                    ->lockForUpdate()
-                    ->first();
-
-                $existing = RenewalCallHistory::query()
-                    ->where('company_id', $companyId)
-                    ->where('user_id', $user->id)
-                    ->where('client_call_id', $input['client_call_id'])
-                    ->first();
-
-                if ($lookupByNumber && $existing) {
-                    if (
-                        $this->normalize($existing->mobile) !== $mobile
-                        || $existing->direction !== $direction
-                    ) {
-                        throw ValidationException::withMessages([
-                            'client_call_id' => 'This call ID is already used for another call.',
-                        ]);
-                    }
-
-                    return ['history' => $existing, 'duplicate' => true];
-                }
-
-                if ($lookupByNumber) {
-                    $lead = $this->findRenewalLeadByMobile(
-                        $companyId,
-                        (int) $user->id,
-                        $mobile,
-                        $renewalLead
-                    );
-
-                    if (!$lead) {
-                        return null;
-                    }
-                } else {
-                    $lead = $this->assignedLeads($request)
-                        ->lockForUpdate()
-                        ->findOrFail($renewalLead);
-
-                    $mobile = $this->normalize($input['mobile'] ?? $lead->phone);
-
-                    $allowedNumbers = [
-                        $this->normalize($lead->phone),
-                        $this->normalize($lead->phone1),
-                        $this->normalize($lead->change_number),
-                    ];
-
-                    if ($mobile === '' || !in_array($mobile, $allowedNumbers, true)) {
-                        throw ValidationException::withMessages([
-                            'mobile' => 'Mobile number does not match renewal lead.',
-                        ]);
-                    }
-                }
-
-                if ($existing) {
-                    if (
-                        (int) $existing->renewal_lead_id !== (int) $lead->id
-                        || $this->normalize($existing->mobile) !== $mobile
-                        || $existing->direction !== $direction
-                    ) {
-                        throw ValidationException::withMessages([
-                            'client_call_id' => 'This call ID is already used for another call.',
-                        ]);
-                    }
-
-                    if (!in_array($existing->call_type, ['dial', 'dialed'], true)) {
-                        return ['history' => $existing, 'duplicate' => true];
-                    }
-                }
-
-                if (!$existing?->recording && $request->hasFile('recording')) {
-                    $stored = $request->file('recording')
-                        ->store('renewal_call_recordings', 'local');
-
-                    if (!$stored) {
-                        throw new \RuntimeException('Recording upload failed.');
-                    }
-
-                    $recordingPath = $stored;
-                }
-
-                $effectiveCallAt = $callAt ?? $existing?->call_at ?? now();
-                $history = $existing ?? new RenewalCallHistory();
-
-                $history->fill([
-                    'company_id' => $companyId,
-                    'renewal_lead_id' => $lead->id,
-                    'user_id' => $user->id,
-                    'mobile' => $mobile,
-                    'call_status' => $status,
-                    'direction' => $direction,
-                    'call_type' => $callType,
-                    'call_duration' => $missedOrRejected
-                        ? 0
-                        : (int) ($input['call_duration'] ?? $existing?->call_duration ?? 0),
-                    'call_at' => $effectiveCallAt,
-                    'recording' => $existing?->recording ?? $recordingPath,
-                    'remarks' => $input['remarks'] ?? $existing?->remarks,
-                    'client_call_id' => $input['client_call_id'],
-                ])->save();
-
-                if (
-                    !$lookupByNumber
-                    && (!$lead->last_called_at
-                        || $effectiveCallAt->greaterThanOrEqualTo($lead->last_called_at))
-                ) {
-                    $lead->update([
-                        'call_status' => $status,
-                        'last_called_at' => $effectiveCallAt,
-                    ]);
-                }
-
-                return ['history' => $history, 'duplicate' => false];
-            });
-        } catch (\Throwable $exception) {
-            if ($recordingPath) {
-                Storage::disk('local')->delete($recordingPath);
-            }
-
-            throw $exception;
-        }
-
-        if ($result === null) {
-            return response()->json([
-                'success' => true,
-                'saved' => false,
-                'duplicate' => false,
-                'reason' => 'renewal_lead_not_found',
-                'message' => 'Number was not found in renewal leads.',
-                'data' => null,
-            ]);
-        }
-
-        $history = $result['history'];
-        $history->setRelation('user', $user);
-
-        $data = $this->historyData($history);
-        unset($data['employee']);
-
-        $data['call_at'] = $history->call_at?->copy()
-            ->setTimezone('Asia/Kolkata')
-            ->format('Y-m-d H:i:s');
-
-        return response()->json([
-            'success' => true,
-            'saved' => true,
-            'duplicate' => $result['duplicate'],
-            'message' => $result['duplicate']
-                ? 'Renewal call already saved.'
-                : 'Renewal call history saved successfully.',
-            'data' => $data,
+    if ($typeDirection !== null && $typeDirection !== $direction) {
+        throw ValidationException::withMessages([
+            'direction' => 'Direction does not match call type.',
         ]);
     }
 
+    $callType ??= $direction;
+    $lookupByNumber = $direction === 'incoming' || $callType === 'dialed';
+    $mobile = $this->normalize($input['mobile'] ?? null);
+    $status = strtolower(trim($input['call_status'] ?? ''));
+    $missedOrRejected = in_array($callType, ['missed', 'rejected'], true);
+
+    if ($lookupByNumber && $mobile === '') {
+        throw ValidationException::withMessages([
+            'mobile' => 'A valid mobile number is required for dialed and incoming calls.',
+        ]);
+    }
+
+    if (!$lookupByNumber && ($renewalLead === null || $status === '')) {
+        throw ValidationException::withMessages([
+            'call_status' => 'Use the lead ID URL and send call_status for CRM call feedback.',
+        ]);
+    }
+
+    $status = $missedOrRejected ? $callType : ($status ?: $callType);
+
+    $callAt = isset($input['call_at'])
+        ? Carbon::createFromFormat('Y-m-d H:i:s', $input['call_at'], 'Asia/Kolkata')
+            ->setTimezone(config('app.timezone'))
+        : null;
+
+    if ($callAt && $callAt->greaterThan(now()->addMinutes(5))) {
+        throw ValidationException::withMessages([
+            'call_at' => 'Call time cannot be in the future.',
+        ]);
+    }
+
+    $recordingPath = null;
+
+    try {
+        $result = DB::transaction(function () use (
+            $request,
+            $user,
+            $companyId,
+            $input,
+            $renewalLead,
+            $lookupByNumber,
+            $mobile,
+            $status,
+            $direction,
+            $callType,
+            $callAt,
+            $missedOrRejected,
+            &$recordingPath
+        ) {
+            // Serialize call submissions from the same employee.
+            DB::table('users')
+                ->where('id', $user->id)
+                ->lockForUpdate()
+                ->first();
+
+            $existing = RenewalCallHistory::query()
+                ->where('company_id', $companyId)
+                ->where('user_id', $user->id)
+                ->where('client_call_id', $input['client_call_id'])
+                ->first();
+
+            if ($lookupByNumber && $existing) {
+                if (
+                    $this->normalize($existing->mobile) !== $mobile
+                    || $existing->direction !== $direction
+                ) {
+                    throw ValidationException::withMessages([
+                        'client_call_id' => 'This call ID is already used for another call.',
+                    ]);
+                }
+
+                return ['history' => $existing, 'duplicate' => true];
+            }
+
+            if ($lookupByNumber) {
+                $lead = $this->findRenewalLeadByMobile(
+                    $companyId,
+                    (int) $user->id,
+                    $mobile,
+                    $renewalLead
+                );
+
+                if (!$lead && empty($input['save_unmatched'])) {
+                    return null;
+                }
+            } else {
+                $lead = $this->assignedLeads($request)
+                    ->lockForUpdate()
+                    ->findOrFail($renewalLead);
+
+                $mobile = $this->normalize($input['mobile'] ?? $lead->phone);
+
+                $allowedNumbers = [
+                    $this->normalize($lead->phone),
+                    $this->normalize($lead->phone1),
+                    $this->normalize($lead->change_number),
+                ];
+
+                if ($mobile === '' || !in_array($mobile, $allowedNumbers, true)) {
+                    throw ValidationException::withMessages([
+                        'mobile' => 'Mobile number does not match renewal lead.',
+                    ]);
+                }
+            }
+
+            if ($existing) {
+                if (
+                    ($existing->renewal_lead_id !== null
+                        && (int) $existing->renewal_lead_id !== (int) $lead->id)
+                    || $this->normalize($existing->mobile) !== $mobile
+                    || $existing->direction !== $direction
+                ) {
+                    throw ValidationException::withMessages([
+                        'client_call_id' => 'This call ID is already used for another call.',
+                    ]);
+                }
+
+                if (!in_array($existing->call_type, ['dial', 'dialed'], true)) {
+                    return ['history' => $existing, 'duplicate' => true];
+                }
+            }
+
+            if (!$existing?->recording && $request->hasFile('recording')) {
+                $stored = $request->file('recording')
+                    ->store('renewal_call_recordings', 'local');
+
+                if (!$stored) {
+                    throw new \RuntimeException('Recording upload failed.');
+                }
+
+                $recordingPath = $stored;
+            }
+
+            $effectiveCallAt = $callAt ?? $existing?->call_at ?? now();
+            $history = $existing ?? new RenewalCallHistory();
+
+            $history->fill([
+                'company_id' => $companyId,
+                'renewal_lead_id' => $lead?->id,
+                'user_id' => $user->id,
+                'mobile' => $mobile,
+                'call_status' => $status,
+                'direction' => $direction,
+                'call_type' => $callType,
+                'call_duration' => $missedOrRejected
+                    ? 0
+                    : (int) ($input['call_duration'] ?? $existing?->call_duration ?? 0),
+                'call_at' => $effectiveCallAt,
+                'recording' => $existing?->recording ?? $recordingPath,
+                'remarks' => $input['remarks'] ?? $existing?->remarks,
+                'client_call_id' => $input['client_call_id'],
+            ])->save();
+
+            if (
+                !$lookupByNumber
+                && (!$lead->last_called_at
+                    || $effectiveCallAt->greaterThanOrEqualTo($lead->last_called_at))
+            ) {
+                $lead->update([
+                    'call_status' => $status,
+                    'last_called_at' => $effectiveCallAt,
+                ]);
+            }
+
+            return ['history' => $history, 'duplicate' => false];
+        });
+    } catch (\Throwable $exception) {
+        if ($recordingPath) {
+            Storage::disk('local')->delete($recordingPath);
+        }
+
+        throw $exception;
+    }
+
+    if ($result === null) {
+        return response()->json([
+            'success' => true,
+            'saved' => false,
+            'duplicate' => false,
+            'reason' => 'renewal_lead_not_found',
+            'message' => 'Number was not found in renewal leads.',
+            'data' => null,
+        ]);
+    }
+
+    $history = $result['history'];
+    $history->setRelation('user', $user);
+
+    $data = $this->historyData($history);
+    unset($data['employee']);
+
+    $data['call_at'] = $history->call_at?->copy()
+        ->setTimezone('Asia/Kolkata')
+        ->format('Y-m-d H:i:s');
+
+    return response()->json([
+        'success' => true,
+        'saved' => true,
+        'matched' => $history->renewal_lead_id !== null,
+        'duplicate' => $result['duplicate'],
+        'message' => $result['duplicate']
+            ? 'Renewal call already saved.'
+            : 'Renewal call history saved successfully.',
+        'data' => $data,
+    ]);
+}
 private function findRenewalLeadByMobile(
     int $companyId,
     int $userId,
@@ -1109,45 +1359,73 @@ public function recording(Request $request, int $renewalLead, int $history)
             ->whereNull('source_archived_at');
     }
 
-    private function historyData(
-        RenewalCallHistory $call
-    ): array
-    {
-        return [
-            'id' => $call->id,
+    // private function historyData(
+    //     RenewalCallHistory $call
+    // ): array
+    // {
+    //     return [
+    //         'id' => $call->id,
 
-            'renewal_lead_id' => $call->renewal_lead_id,
+    //         'renewal_lead_id' => $call->renewal_lead_id,
 
-            'lead_type' => 'renewal',
+    //         'lead_type' => 'renewal',
 
-            'employee' => $call->user?->name,
+    //         'employee' => $call->user?->name,
 
-            'mobile' => $call->mobile,
+    //         'mobile' => $call->mobile,
 
-            'call_status' => $call->call_status,
+    //         'call_status' => $call->call_status,
 
-            'direction' => $call->direction,
+    //         'direction' => $call->direction,
 
-            'call_type' => $call->call_type,
+    //         'call_type' => $call->call_type,
 
-            'call_duration' => $call->call_duration,
+    //         'call_duration' => $call->call_duration,
 
-            'call_at' => $call->call_at?->format('Y-m-d H:i:s'),
+    //         'call_at' => $call->call_at?->format('Y-m-d H:i:s'),
 
-            'remarks' => $call->remarks,
+    //         'remarks' => $call->remarks,
 
-            'client_call_id' => $call->client_call_id,
+    //         'client_call_id' => $call->client_call_id,
 
-            'recording_url' => $call->recording
+    //         'recording_url' => $call->recording
 
-                ? route('api.renewal-leads.recording', [
-                    'renewalLead' => $call->renewal_lead_id,
+    //             ? route('api.renewal-leads.recording', [
+    //                 'renewalLead' => $call->renewal_lead_id,
+    //                 'history' => $call->id,
+    //             ])
+
+    //             : null,
+    //     ];
+    // }
+
+    private function historyData(RenewalCallHistory $call): array
+{
+    return [
+        'id' => $call->id,
+        'renewal_lead_id' => $call->renewal_lead_id,
+        'lead_type' => 'renewal',
+        'employee' => $call->user?->name,
+        'mobile' => $call->mobile,
+        'call_status' => $call->call_status,
+        'direction' => $call->direction,
+        'call_type' => $call->call_type,
+        'call_duration' => $call->call_duration,
+        'call_at' => $call->call_at?->format('Y-m-d H:i:s'),
+        'remarks' => $call->remarks,
+        'client_call_id' => $call->client_call_id,
+        'recording_url' => $call->recording
+            ? ($call->renewal_lead_id === null
+                ? route('api.renewal-call-history.recording', [
                     'history' => $call->id,
                 ])
-
-                : null,
-        ];
-    }
+                : route('api.renewal-leads.recording', [
+                    'renewalLead' => $call->renewal_lead_id,
+                    'history' => $call->id,
+                ]))
+            : null,
+    ];
+}
 
     private function normalize($number): string
     {
