@@ -3133,6 +3133,68 @@ public function index(Request $request): View
     return back()->with('calling_crm_sale_success', 'Lead marked as sale.');
 }
 
+    public function unmarkAsSale(Request $request, Lead $lead): RedirectResponse
+    {
+        $user = $request->user();
+
+        abort_unless(
+            $user && $user->is_active && $user->hasRole('super_admin'),
+            403
+        );
+
+        DB::transaction(function () use ($request, $lead): void {
+            $lead = Lead::query()
+                ->lockForUpdate()
+                ->findOrFail($lead->getKey());
+
+            $this->guardCompany($request, $lead);
+
+            if (!$lead->status?->is_converted) {
+                return;
+            }
+
+            $companyId = (int) $lead->company_id;
+            $preferredSlug = $lead->assigned_to ? 'assigned' : 'new';
+
+            $allowedSlugs = $lead->assigned_to
+                ? ['assigned', 'new', 'pending']
+                : ['new', 'pending'];
+
+            $normalStatus = LeadStatus::query()
+                ->where('is_converted', false)
+                ->where('is_lost', false)
+                ->where('is_active', true)
+                ->whereIn('slug', $allowedSlugs)
+                ->where(function (Builder $query) use ($companyId) {
+                    $query->where('company_id', $companyId)
+                        ->orWhereNull('company_id');
+                })
+                ->orderByRaw(
+                    'CASE WHEN slug = ? THEN 0 WHEN slug = ? THEN 1 ELSE 2 END',
+                    [$preferredSlug, 'new']
+                )
+                ->orderByRaw(
+                    'CASE WHEN company_id = ? THEN 0 ELSE 1 END',
+                    [$companyId]
+                )
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->first();
+
+            if (!$normalStatus) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'sale' => 'Enable an active Assigned, New or Pending lead status for this company.',
+                ]);
+            }
+
+            $lead->update([
+                'lead_status_id' => $normalStatus->id,
+            ]);
+        }, 3);
+
+        return back()->with('calling_crm_sale_success', 'Sale mark removed.');
+    }
+
     public function updateFromCallHistory(Request $request, Lead $lead): JsonResponse
     {
         $this->guard($request, $lead);

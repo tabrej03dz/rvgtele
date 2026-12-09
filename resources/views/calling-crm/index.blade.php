@@ -1475,6 +1475,11 @@
                             $canShowLeadDetails = $lead && !$lead->trashed()
                                 && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id);
 
+                            $canUnmarkSale = $canShowLeadDetails
+                                && $isSuperAdmin
+                                && auth()->user()->is_active
+                                && (int) $lead->company_id === (int) auth()->user()->company_id
+                                && $lead->status?->is_converted;
                             $canMarkSale = $canShowLeadDetails
                                 && (int) $lead->company_id === (int) auth()->user()->company_id
                                 && !$lead->status?->is_converted
@@ -1773,6 +1778,20 @@
                                             </form>
                                         @endif
                                     @endcan
+
+                                    @if($canUnmarkSale)
+                                        <form method="POST"
+                                            action="{{ route('calling-crm.leads.sale.undo', ['lead' => $lead->id]) }}"
+                                            onsubmit="return confirm('Undo sale for this lead?')">
+
+                                            @csrf
+                                            @method('PATCH')
+
+                                            <button type="submit" class="cr-button">
+                                                Undo Sale
+                                            </button>
+                                        </form>
+                                    @endif
 
                                     @if(
                                         $canSetReminder
