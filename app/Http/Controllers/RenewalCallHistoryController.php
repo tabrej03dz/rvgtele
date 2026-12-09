@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 
 class RenewalCallHistoryController extends Controller
 {
@@ -953,6 +954,59 @@ class RenewalCallHistoryController extends Controller
                 ];
             })
             ->all();
+    }
+
+    public function markAsRenewed(Request $request, int $renewalLead): RedirectResponse
+    {
+        return $this->setRenewalMark($request, $renewalLead, true);
+    }
+
+    public function unmarkAsRenewed(Request $request, int $renewalLead): RedirectResponse
+    {
+        return $this->setRenewalMark($request, $renewalLead, false);
+    }
+
+    private function setRenewalMark(
+        Request $request,
+        int $renewalLead,
+        bool $renewed
+    ): RedirectResponse {
+        $user = $request->user();
+
+        abort_unless($user->is_active, 403);
+
+        if ($renewed) {
+            abort_unless(
+                $user->can('leads.update') && $user->canWorkOnLeads('renewal'),
+                403
+            );
+        } else {
+            abort_unless($user->hasRole('super_admin'), 403);
+        }
+
+        $companyId = $this->companyId($request);
+
+        DB::transaction(function () use ($user, $companyId, $renewalLead, $renewed): void {
+            $query = RenewalLead::query()
+                ->where('company_id', $companyId)
+                ->whereNull('source_archived_at');
+
+            if (!$user->hasAnyRole(['super_admin', 'owner', 'admin'])) {
+                $query->where('assigned_to', $user->id);
+            }
+
+            $lead = $query->lockForUpdate()->findOrFail($renewalLead);
+
+            if ($lead->is_renewed !== $renewed) {
+                $lead->is_renewed = $renewed;
+                $lead->save();
+            }
+        }, 3);
+
+        return back()->with(
+            'renewal_mark_success',
+            $renewed ? 'Lead marked as renewed.' : 'Renewal mark removed.'
+        );
     }
 
     public function updateHot(Request $request, int $renewalLead)

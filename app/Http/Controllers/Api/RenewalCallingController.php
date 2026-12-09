@@ -680,7 +680,7 @@ private function nextMatchingLead(Request $request, ?string $expiryFilter = null
 
             'call_type' => [
                 'nullable',
-                'in:incoming,outgoing,missed,rejected',
+                'in:incoming,outgoing,missed,rejected,dialed',
             ],
 
             'call_duration' => [

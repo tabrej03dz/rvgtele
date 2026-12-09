@@ -747,6 +747,26 @@
                         @forelse($histories as $call)
                             @php
                                 $lead=$call->renewalLead;
+
+                                $actor = auth()->user();
+
+                                $canManageTenantRenewals = $actor->hasAnyRole([
+                                    'super_admin', 'owner', 'admin',
+                                ]);
+
+                                $canUseRenewalMark = $lead
+                                    && !$lead->source_archived_at
+                                    && $actor->is_active;
+
+                                $canMarkRenewed = $canUseRenewalMark
+                                    && !$lead->is_renewed
+                                    && $actor->can('leads.update')
+                                    && $actor->canWorkOnLeads('renewal')
+                                    && ($canManageTenantRenewals || (int) $lead->assigned_to === (int) $actor->id);
+
+                                $canUndoRenewed = $canUseRenewalMark
+                                    && $lead->is_renewed
+                                    && $actor->hasRole('super_admin');
                                 $packages=$lead?->packages??collect();
                                 $name=$lead?->business_name?:($lead?->name?:'Customer unavailable');
                                 $mobile=$call->mobile?:$lead?->phone;

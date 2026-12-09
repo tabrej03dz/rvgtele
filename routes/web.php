@@ -74,6 +74,17 @@ Route::middleware(['auth'])->group(function () {
                     ->whereNumber('renewalLead')
                     ->name('hot.update');
 
+
+                Route::patch('/leads/{renewalLead}/renew', 'markAsRenewed')
+                    ->whereNumber('renewalLead')
+                    ->middleware('permission:leads.update')
+                    ->name('renew.mark');
+
+                Route::patch('/leads/{renewalLead}/undo-renew', 'unmarkAsRenewed')
+                    ->whereNumber('renewalLead')
+                    ->middleware('role:super_admin')
+                    ->name('renew.undo');
+
             Route::get(
                 '/history/{history}',
                 'historyDetails'
