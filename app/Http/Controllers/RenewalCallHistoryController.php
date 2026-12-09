@@ -117,7 +117,8 @@ class RenewalCallHistoryController extends Controller
             'renewal_lead_id' => 'nullable|integer|min:1',
             'call_status' => 'nullable|string|max:255',
             'direction' => 'nullable|in:incoming,outgoing',
-            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected',
+            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected,dialed,dial',
+            'no_leads' => 'nullable|boolean',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);
 
@@ -125,6 +126,10 @@ class RenewalCallHistoryController extends Controller
             if (isset($filters[$column])) {
                 $query->where($column, $filters[$column]);
             }
+        }
+
+        if (!empty($filters['no_leads'])) {
+            $query->whereNull('renewal_call_histories.renewal_lead_id');
         }
 
         $this->filterCallType($query, $filters['call_type'] ?? null);
@@ -182,6 +187,8 @@ class RenewalCallHistoryController extends Controller
                 $calls->where('call_type', 'missed')
                     ->orWhere('call_status', 'missed');
             });
+        } elseif (in_array($type, ['dialed', 'dial'], true)) {
+            $query->whereIn('call_type', ['dialed', 'dial']);
         } elseif ($type !== null) {
             $query->where('call_type', $type);
         }
@@ -291,7 +298,8 @@ class RenewalCallHistoryController extends Controller
 
             'direction' => 'nullable|in:incoming,outgoing',
 
-            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected',
+            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected,dialed,dial',
+            'no_leads' => 'nullable|boolean',
 
             'date_range' => 'nullable|in:all,today,yesterday,last_7_days,last_30_days,custom',
 
@@ -593,6 +601,10 @@ class RenewalCallHistoryController extends Controller
         $query = !empty($filters['renewed_only'])
             ? clone $renewedCalls
             : clone $baseQuery;
+
+        if (!empty($filters['no_leads'])) {
+            $query->whereNull('renewal_call_histories.renewal_lead_id');
+        }
 
         if (!empty($filters['hot_only'])) {
             $query->whereHas('renewalLead', fn (Builder $lead) => $lead->where('is_hot', true));
