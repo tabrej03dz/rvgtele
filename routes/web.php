@@ -81,6 +81,10 @@ Route::middleware(['auth'])->group(function () {
             Route::get('/', 'index')
                 ->name('index');
 
+            Route::post('/history/{history}/call-on-mobile', 'callOnMobile')
+                ->whereNumber('history')
+                ->name('call-on-mobile');
+
                 Route::patch('/leads/{renewalLead}/hot', 'updateHot')
                     ->whereNumber('renewalLead')
                     ->name('hot.update');

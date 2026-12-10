@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\RenewalCallHistory;
 use App\Models\RenewalLead;
+use App\Services\MobileCallService;
 use App\Models\Team;
 use App\Models\User;
 use App\Support\RenewalLeadHistoryData;
@@ -1069,6 +1070,65 @@ class RenewalCallHistoryController extends Controller
 
         return back();
     }
+
+
+        public function callOnMobile(Request $request, int $history): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user->canWorkOnLeads('renewal'), 403);
+
+        $call = $this->historyQuery($request)
+            ->with('renewalLead')
+            ->findOrFail($history);
+
+        $lead = $call->renewalLead;
+
+        abort_unless(
+            $lead
+                && (int) $lead->company_id === (int) $call->company_id
+                && $lead->source_archived_at === null
+                && $lead->frozen_at === null,
+            404
+        );
+
+        abort_unless(
+            $user->hasAnyRole(['super_admin', 'owner', 'admin'])
+                || (int) $lead->assigned_to === (int) $user->id,
+            403
+        );
+
+        $mobile = preg_replace('/[^0-9]/', '', (string) $lead->phone);
+
+        if (strlen($mobile) === 12 && str_starts_with($mobile, '91')) {
+            $mobile = substr($mobile, 2);
+        } elseif (strlen($mobile) === 11 && str_starts_with($mobile, '0')) {
+            $mobile = substr($mobile, 1);
+        }
+
+        if (!preg_match('/^[6-9][0-9]{9}$/', $mobile)) {
+            return response()->json([
+                'status' => false,
+                'message' => 'Renewal lead does not have a valid mobile number.',
+            ], 422);
+        }
+
+        try {
+            app(MobileCallService::class)->sendRenewal($user, $lead, $mobile);
+        } catch (\Throwable $exception) {
+            report($exception);
+
+            return response()->json([
+                'status' => false,
+                'message' => 'Unable to send the call request. Check that your mobile is registered.',
+            ], 502);
+        }
+
+        return response()->json([
+            'status' => true,
+            'message' => 'Call request sent to your mobile.',
+        ]);
+    }
+
 
     /*
     |--------------------------------------------------------------------------
