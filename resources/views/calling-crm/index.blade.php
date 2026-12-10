@@ -682,6 +682,7 @@
 
 </style>
 
+
 <div class="calling-report">
 
     {{-- Page Header --}}
@@ -1438,7 +1439,7 @@
 
                         <th>Duration / Calls</th>
 
-                        <th>Reminder Remark</th>
+                        <th scope="col">Remark</th>
 
                         <th>Action</th>
 
@@ -1493,6 +1494,9 @@
                             $latestCallType = $call->lead_id
                                 ? $call->latest_call_type
                                 : $call->call_type;
+                            $latestCallRemark = $call->lead_id
+                                ? $call->latest_call_remarks
+                                : $call->remarks;
 
                             $dialed = $isDialedCall($call);
 
@@ -1754,8 +1758,7 @@
                             </td>
 
                             <td>
-                                <div data-reminder-remark="{{ $call->lead_id }}"
-                                    style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ $call->latest_reminder_remark ?? '—' }}</div>
+                                <div style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ filled($latestCallRemark) ? $latestCallRemark : '—' }}</div>
                             </td>
 
                             {{-- Action Buttons --}}
@@ -1778,6 +1781,7 @@
                                             </form>
                                         @endif
                                     @endcan
+
 
                                     @if($canUnmarkSale)
                                         <form method="POST"

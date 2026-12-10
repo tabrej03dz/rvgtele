@@ -629,6 +629,7 @@ class CallingCrmController extends Controller
                 
             'latest_call_status' => (clone $latestHistory)->select('latest_history.call_status'),
             'latest_call_type' => (clone $latestHistory)->select('latest_history.call_type'),
+            'latest_call_remarks' => (clone $latestHistory)->select('latest_history.remarks'),
         ]);
 
         $histories = $query
