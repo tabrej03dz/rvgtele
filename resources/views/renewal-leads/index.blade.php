@@ -41,12 +41,6 @@
     @endif
 
 
-    <div class="w-full max-w-xs rounded-xl border border-blue-100 bg-blue-50 p-4">
-        <p class="text-xs font-semibold uppercase tracking-wide text-blue-700">Total Dialed Calls</p>
-        <p class="mt-1 text-2xl font-bold tabular-nums text-slate-900">
-            {{ number_format($dialedCount) }}
-        </p>
-    </div>
 
     {{-- Filters --}}
 
