@@ -1061,6 +1061,48 @@
             const root = document.querySelector(".rch");
             if (!root)
                 return;
+
+
+            const callButtons = root.querySelectorAll("[data-rch-call-url]");
+            let callPending = false;
+
+            callButtons.forEach(button => {
+                button.addEventListener("click", async () => {
+                    if (callPending) return;
+
+                    const feedback = button.parentElement.querySelector("[data-rch-call-feedback]");
+                    callPending = true;
+                    callButtons.forEach(item => { item.disabled = true; });
+                    feedback.textContent = "";
+                    button.textContent = "Sending…";
+
+                    try {
+                        const response = await fetch(button.dataset.rchCallUrl, {
+                            method: "POST",
+                            credentials: "same-origin",
+                            headers: {
+                                Accept: "application/json",
+                                "X-CSRF-TOKEN": @json(csrf_token())
+                            }
+                        });
+                        const result = await response.json().catch(() => ({}));
+
+                        if (!response.ok || result.status !== true) {
+                            throw new Error(result.message || "Call request failed (HTTP " + response.status + ").");
+                        }
+
+                        feedback.textContent = result.message;
+                    } catch (error) {
+                        feedback.textContent = error.message || "Unable to send call request.";
+                    } finally {
+                        button.textContent = "Call";
+                        setTimeout(() => {
+                            callPending = false;
+                            callButtons.forEach(item => { item.disabled = false; });
+                        }, 2000);
+                    }
+                });
+            });
             const dateRange = document.getElementById("rch-date-range");
             function dates() {
                 root.querySelectorAll("[data-rch-custom-date]").forEach(el => {
