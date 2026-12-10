@@ -770,15 +770,7 @@
                                     'super_admin', 'owner', 'admin',
                                 ]);
 
-                                $canCallMobile = $lead
-                                    && (int) $lead->company_id === (int) $call->company_id
-                                    && $lead->source_archived_at === null
-                                    && $lead->frozen_at === null
-                                    && filled($lead->phone)
-                                    && $actor->is_active
-                                    && $actor->canWorkOnLeads('renewal')
-                                    && ($canManageTenantRenewals
-                                        || (int) $lead->assigned_to === (int) $actor->id);
+                                $mobileForCall = $call->mobileCallNumberFor($actor);
 
                                 $canUseRenewalMark = $lead
                                     && !$lead->source_archived_at
@@ -851,11 +843,11 @@
                                         @endif
                                     </div>
                                     <span class="rch-muted">{{ $call->user?->name ?? 'Unknown User' }}</span>
-                                    @if($canCallMobile)
+                                    @if($mobileForCall !== null)
                                         <div style="margin-top: 6px;">
                                             <button type="button"
                                                 class="rch-btn rch-primary"
-                                                title="Call {{ $lead->phone }} on your registered mobile"
+                                                title="Call {{ $mobileForCall }} on your registered mobile"
                                                 data-rch-call-url="{{ route('renewal-call-history.call-on-mobile', ['history' => $call->id]) }}">
                                                 Call
                                             </button>
