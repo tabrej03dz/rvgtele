@@ -380,7 +380,7 @@
                     ['Demo Cities', 'demo-cities.index', 'demo-cities.*', 'demo-cities.view', 'map-pinned'],
                     ['Simple Leads', 'simple-leads.index', 'simple-leads.*', 'leads.view', 'users'],
                 ],
-                'Workspace' => [
+                'Renewal CRM' => [
                     ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'leads.view', 'calendar-clock'],
                     [
                         'Renewal Call History',
@@ -389,12 +389,6 @@
                         'leads.view',
                         'phone-call'
                     ],
-                    ['Manage Leads', 'manage.leads.index', 'manage.leads.*', 'manage.leads.view', 'contact-round'],
-                    ['Leads', 'leads.index', 'leads.*', 'leads.view', 'users'],
-                    ['Data', 'data.index', 'data.*', 'data.view', 'database'],
-                    ['Pipeline', 'pipeline.index', 'pipeline.*', 'pipeline.view', 'workflow'],
-                    ['Follow-ups', 'followups.index', 'followups.*', 'followups.view', 'phone-forwarded'],
-                    ['Call Logs', 'calls.index', 'calls.*', 'calls.view', 'phone'],
                 ],
                 'Organization' => [
                     ['Companies', 'companies.index', 'companies.*', 'companies.view', 'building-2'],
@@ -402,6 +396,14 @@
                     ['Branches', 'branches.index', 'branches.*', 'branches.view', 'map-pin'],
                     ['Teams', 'teams.index', 'teams.*', 'teams.view', 'users-round'],
                     ['Roles & Permissions', 'access-control.index', 'access-control.*', 'access-control.view', 'shield-check'],
+                ],
+                'Workspace' => [
+                    ['Manage Leads', 'manage.leads.index', 'manage.leads.*', 'manage.leads.view', 'contact-round'],
+                    ['Leads', 'leads.index', 'leads.*', 'leads.view', 'users'],
+                    ['Data', 'data.index', 'data.*', 'data.view', 'database'],
+                    ['Pipeline', 'pipeline.index', 'pipeline.*', 'pipeline.view', 'workflow'],
+                    ['Follow-ups', 'followups.index', 'followups.*', 'followups.view', 'phone-forwarded'],
+                    ['Call Logs', 'calls.index', 'calls.*', 'calls.view', 'phone'],
                 ],
                 'Sales' => [
                     ['Campaigns', 'campaigns.index', 'campaigns.*', 'campaigns.view', 'megaphone'],
@@ -431,7 +433,7 @@
                 ];
 
                 if ($user->is_active) {
-                    array_splice($menuGroups['Workspace'], 1, 0, [[
+                    array_splice($menuGroups['Renewal CRM'], 1, 0, [[
                         'Frozen Renewal Leads',
                         'frozen-renewal-leads.index',
                         'frozen-renewal-leads.*',
@@ -441,18 +443,9 @@
                 }
             }
 
-            if ($isSuperAdmin) {
-                $menuGroups['Calling CRM'][] = [
-                    'Employee Notifications',
-                    'employee-notifications.index',
-                    'employee-notifications.*',
-                    'dashboard.view',
-                    'megaphone',
-                ];
-            }
-
             $groupIcons = [
                 'Calling CRM' => 'headset',
+                'Renewal CRM' => 'refresh-cw',
                 'Workspace' => 'layout-grid',
                 'Organization' => 'building-2',
                 'Sales' => 'badge-indian-rupee',
