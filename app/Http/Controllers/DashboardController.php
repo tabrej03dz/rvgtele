@@ -12,6 +12,7 @@ use App\Models\RenewalCallHistory;
 use App\Models\RenewalLead;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\HrmsAttendanceService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,7 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request): View|JsonResponse
+    public function index(Request $request, HrmsAttendanceService $attendance): View|JsonResponse
     {
         $user = $request->user();
         $companyId = (int) $user->company_id;
@@ -81,12 +82,24 @@ class DashboardController extends Controller
             ->where('company_id', $renewalCompanyId)
             ->when(!$renewalCompanyAccess, fn (Builder $query) => $query->whereIn('user_id', $teamUsers));
 
-        $activity = [];
+        $candidates = [];
         if ($canSeeNormalCalls && ($companyAccess || $hasTeam)) {
-            $activity['normal'] = $this->inactiveCallers($normalPeople, $normalLeads, $normalCalls, $now);
+            $candidates['normal'] = $this->inactiveCallerCandidates($normalPeople, $normalLeads, $normalCalls, $now);
         }
         if ($canSeeRenewals && ($renewalCompanyAccess || $hasTeam)) {
-            $activity['renewal'] = $this->inactiveCallers($renewalPeople, $renewalLeads, $renewalCalls, $now);
+            $candidates['renewal'] = $this->inactiveCallerCandidates($renewalPeople, $renewalLeads, $renewalCalls, $now);
+        }
+
+        $hrmsIds = array_column(array_merge(...array_values($candidates)), 'hrms_id');
+        $workingIds = array_fill_keys($attendance->workingIds($hrmsIds), true);
+        $activity = [];
+        foreach ($candidates as $module => $employees) {
+            $activity[$module] = [];
+            foreach ($employees as $employee) {
+                if (isset($workingIds[$employee->hrms_id])) {
+                    $activity[$module][] = $this->inactiveCallerDetails($employee, $now);
+                }
+            }
         }
 
         if ($activityOnly) {
@@ -255,13 +268,14 @@ class DashboardController extends Controller
         ];
     }
 
-    private function inactiveCallers(
+    private function inactiveCallerCandidates(
         Builder $people,
         Builder $leads,
         Builder $calls,
         CarbonImmutable $now,
     ): array {
         $employees = (clone $people)->where('users.is_active', true)
+            ->where('users.hrms_id', '>', 0)
             ->whereIn('users.id', (clone $leads)->whereNotNull('assigned_to')->select('assigned_to'));
 
         $lastCalls = (clone $calls)->whereIn('user_id', (clone $employees)->select('users.id'))
@@ -276,21 +290,23 @@ class DashboardController extends Controller
             ->orderBy('users.name')
             ->orderBy('users.id')
             ->toBase()
-            ->get(['users.name', 'activity.last_call_at'])
-            ->map(function (object $employee) use ($now): array {
-                if ($employee->last_call_at === null) {
-                    return ['name' => $employee->name, 'duration' => 'No call logged yet'];
-                }
-
-                $lastCall = CarbonImmutable::parse($employee->last_call_at, $now->getTimezone());
-                $minutes = intdiv($now->getTimestamp() - $lastCall->getTimestamp(), 60);
-                $duration = $minutes < 60
-                    ? "{$minutes} min"
-                    : sprintf('%d hr %d min', intdiv($minutes, 60), $minutes % 60);
-
-                return ['name' => $employee->name, 'duration' => $duration];
-            })
+            ->get(['users.name', 'users.hrms_id', 'activity.last_call_at'])
             ->all();
+    }
+
+    private function inactiveCallerDetails(object $employee, CarbonImmutable $now): array
+    {
+        if ($employee->last_call_at === null) {
+            return ['name' => $employee->name, 'duration' => 'No call logged yet'];
+        }
+
+        $lastCall = CarbonImmutable::parse($employee->last_call_at, $now->getTimezone());
+        $minutes = intdiv($now->getTimestamp() - $lastCall->getTimestamp(), 60);
+        $duration = $minutes < 60
+            ? "{$minutes} min"
+            : sprintf('%d hr %d min', intdiv($minutes, 60), $minutes % 60);
+
+        return ['name' => $employee->name, 'duration' => $duration];
     }
 
 public function showEmployee(Request $request, User $employee): View
