@@ -852,6 +852,20 @@
                                     </div>
                                     <span class="rch-muted">{{ $call->user?->name ?? 'Unknown User' }}</span>
                                 </td>
+                                @if($canCallMobile)
+                                    <div style="margin-top: 6px;">
+                                        <button type="button"
+                                            class="rch-btn rch-primary"
+                                            title="Call {{ $lead->phone }} on your registered mobile"
+                                            data-rch-call-url="{{ route('renewal-call-history.call-on-mobile', ['history' => $call->id]) }}">
+                                            Call
+                                        </button>
+
+                                        <span class="rch-muted"
+                                            data-rch-call-feedback
+                                            role="status"></span>
+                                    </div>
+                                @endif
                                 <td>
                                     <span class="rch-name">{{ $callDate?->format('d M Y') ?? '—' }}</span>
                                     <span class="rch-muted">{{ $callDate?->format('h:i:s A') ?? '—' }}</span>
@@ -865,19 +879,7 @@
                                 </td>
                                 <td>
                                     <div class="rch-actions">
-                                        @if($canCallMobile)
-                                            <div>
-                                                <button type="button"
-                                                    class="rch-btn rch-primary"
-                                                    title="Call {{ $lead->phone }} on your registered mobile"
-                                                    data-rch-call-url="{{ route('renewal-call-history.call-on-mobile', ['history' => $call->id]) }}">
-                                                    Call
-                                                </button>
-                                                <span class="rch-muted"
-                                                    data-rch-call-feedback
-                                                    role="status"></span>
-                                            </div>
-                                        @endif
+                                        
                                         <button type="button" class="rch-btn" data-rch-toggle="history" data-id="{{ $call->id }}" data-url="{{ route('renewal-call-history.history',['history'=>$call->id]) }}" aria-expanded="false">
                                             View History
                                         </button>
