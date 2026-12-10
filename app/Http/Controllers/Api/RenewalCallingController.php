@@ -108,6 +108,7 @@ class RenewalCallingController extends Controller
 
         if ($expiryFilter === 'expired_two_months') {
             return $query
+                ->whereIn('customer_status', ['0', 'inactive'])
                 ->whereHas('packages', function ($packages) use ($availablePackages, $expiredCutoff) {
                     $availablePackages($packages);
                     $packages->where('expiry_date', '<=', $expiredCutoff);
