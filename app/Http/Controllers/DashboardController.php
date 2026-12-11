@@ -12,7 +12,6 @@ use App\Models\RenewalCallHistory;
 use App\Models\RenewalLead;
 use App\Models\Team;
 use App\Models\User;
-use App\Services\HrmsAttendanceService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -22,7 +21,7 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request, HrmsAttendanceService $attendance): View|JsonResponse
+    public function index(Request $request): View|JsonResponse
     {
         $user = $request->user();
         $companyId = (int) $user->company_id;
@@ -82,41 +81,30 @@ class DashboardController extends Controller
             ->where('company_id', $renewalCompanyId)
             ->when(!$renewalCompanyAccess, fn (Builder $query) => $query->whereIn('user_id', $teamUsers));
 
-        $candidates = [];
-        $candidates = [];
+        $activity = [];
 
         if ($canSeeNormalCalls && ($companyAccess || $hasTeam)) {
-            $candidates['normal'] = $this->inactiveCallerCandidates(
-                (clone $normalPeople)->where('users.lead_work_type', 'normal'),
-                $normalLeads,
-                $normalCalls,
-                $now
+            $activity['normal'] = array_map(
+                fn (object $employee): array => $this->inactiveCallerDetails($employee, $now),
+                $this->inactiveCallerCandidates(
+                    (clone $normalPeople)->where('users.lead_work_type', 'normal'),
+                    $normalLeads,
+                    $normalCalls,
+                    $now
+                )
             );
         }
 
         if ($canSeeRenewals && ($renewalCompanyAccess || $hasTeam)) {
-            $candidates['renewal'] = $this->inactiveCallerCandidates(
-                (clone $renewalPeople)->where('users.lead_work_type', 'renewal'),
-                $renewalLeads,
-                $renewalCalls,
-                $now
+            $activity['renewal'] = array_map(
+                fn (object $employee): array => $this->inactiveCallerDetails($employee, $now),
+                $this->inactiveCallerCandidates(
+                    (clone $renewalPeople)->where('users.lead_work_type', 'renewal'),
+                    $renewalLeads,
+                    $renewalCalls,
+                    $now
+                )
             );
-        }
-
-        $hrmsIds = array_column(array_merge(...array_values($candidates)), 'hrms_id');
-        $workingIds = array_fill_keys($attendance->workingIds($hrmsIds), true);
-        $activity = [];
-        foreach ($candidates as $module => $employees) {
-            $activity[$module] = [];
-            foreach ($employees as $employee) {
-                if (isset($workingIds[$employee->hrms_id])) {
-                    $activity[$module][] = $this->inactiveCallerDetails($employee, $now);
-                }
-            }
-        }
-
-        if ($activityOnly) {
-            return response()->json($activity, 200, ['Cache-Control' => 'private, no-store']);
         }
 
         $sections = [];
@@ -287,23 +275,29 @@ class DashboardController extends Controller
         Builder $calls,
         CarbonImmutable $now,
     ): array {
-        $employees = (clone $people)->where('users.is_active', true)
-            ->where('users.hrms_id', '>', 0)
-            ->whereIn('users.id', (clone $leads)->whereNotNull('assigned_to')->select('assigned_to'));
+        $employees = (clone $people)
+            ->where('users.is_active', true)
+            ->whereIn(
+                'users.id',
+                (clone $leads)->whereNotNull('assigned_to')->select('assigned_to')
+            );
 
-        $lastCalls = (clone $calls)->whereIn('user_id', (clone $employees)->select('users.id'))
+        $lastCalls = (clone $calls)
+            ->whereIn('user_id', (clone $employees)->select('users.id'))
             ->whereRaw('COALESCE(call_at, created_at) <= ?', [$now])
             ->select('user_id')
             ->selectRaw('MAX(COALESCE(call_at, created_at)) AS last_call_at')
             ->groupBy('user_id');
 
-        return $employees->leftJoinSub($lastCalls, 'activity', 'activity.user_id', '=', 'users.id')
-            ->where(fn (Builder $query) => $query->whereNull('activity.last_call_at')
+        return $employees
+            ->leftJoinSub($lastCalls, 'activity', 'activity.user_id', '=', 'users.id')
+            ->where(fn (Builder $query) => $query
+                ->whereNull('activity.last_call_at')
                 ->orWhere('activity.last_call_at', '<', $now->subMinutes(10)))
             ->orderBy('users.name')
             ->orderBy('users.id')
             ->toBase()
-            ->get(['users.name', 'users.hrms_id', 'activity.last_call_at'])
+            ->get(['users.name', 'activity.last_call_at'])
             ->all();
     }
 
