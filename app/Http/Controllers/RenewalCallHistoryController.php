@@ -955,6 +955,7 @@ class RenewalCallHistoryController extends Controller
         return User::query()
             ->where('users.company_id', $companyId)
             ->where('users.is_active', true)
+            ->where('users.lead_work_type', 'renewal')
             ->whereIn('users.id', $assignedEmployees)
             ->when($visibleUserIds !== null, fn (Builder $users) => $users
                 ->whereIn('users.id', $visibleUserIds))

@@ -83,11 +83,24 @@ class DashboardController extends Controller
             ->when(!$renewalCompanyAccess, fn (Builder $query) => $query->whereIn('user_id', $teamUsers));
 
         $candidates = [];
+        $candidates = [];
+
         if ($canSeeNormalCalls && ($companyAccess || $hasTeam)) {
-            $candidates['normal'] = $this->inactiveCallerCandidates($normalPeople, $normalLeads, $normalCalls, $now);
+            $candidates['normal'] = $this->inactiveCallerCandidates(
+                (clone $normalPeople)->where('users.lead_work_type', 'normal'),
+                $normalLeads,
+                $normalCalls,
+                $now
+            );
         }
+
         if ($canSeeRenewals && ($renewalCompanyAccess || $hasTeam)) {
-            $candidates['renewal'] = $this->inactiveCallerCandidates($renewalPeople, $renewalLeads, $renewalCalls, $now);
+            $candidates['renewal'] = $this->inactiveCallerCandidates(
+                (clone $renewalPeople)->where('users.lead_work_type', 'renewal'),
+                $renewalLeads,
+                $renewalCalls,
+                $now
+            );
         }
 
         $hrmsIds = array_column(array_merge(...array_values($candidates)), 'hrms_id');

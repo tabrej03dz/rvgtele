@@ -1070,6 +1070,7 @@ class CallingCrmController extends Controller
 
         $inactiveUsers = User::query()
             ->where('users.is_active', 1)
+            ->where('users.lead_work_type', 'normal')
             ->whereIn('id', $assignedUserIds)
             ->whereNotIn('id', $recentCallerIds)
             ->when(
