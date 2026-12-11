@@ -537,7 +537,7 @@ Route::get(
         Route::post('/', 'store');
 
         Route::post('/simple-lead-add', [LeadController::class, 'storeFromCallHistory'])
-            ->middleware('permission:leads.create')
+            
             ->name('api.leads.from-call-history');
         Route::get('/by-number', 'findByNumber');
         Route::get('/{lead}', 'show');
