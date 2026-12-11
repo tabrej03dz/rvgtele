@@ -3059,14 +3059,42 @@ public function index(Request $request): View
             ->with('success', 'Lead created successfully.');
     }
 
+    // public function storeFromCallHistory(Request $request): JsonResponse
+    // {
+    //     $companyId = $this->companyId($request);
+
+    //     abort_if($companyId < 1, 403, 'Employee company is not configured.');
+
+    //     $validated = $request->validate($this->callHistoryLeadRules($companyId));
+    //     $lead = $this->createLeadRecord($request, $validated);
+
+    //     return response()->json([
+    //         'success' => true,
+    //         'message' => 'Lead created successfully.',
+    //         'data' => ['id' => $lead->id],
+    //     ], 201);
+    // }
+
     public function storeFromCallHistory(Request $request): JsonResponse
     {
         $companyId = $this->companyId($request);
 
         abort_if($companyId < 1, 403, 'Employee company is not configured.');
+        abort_unless($request->user()->is_active, 403, 'Employee account is inactive.');
 
-        $validated = $request->validate($this->callHistoryLeadRules($companyId));
-        $lead = $this->createLeadRecord($request, $validated);
+        $lead = DB::transaction(function () use ($request, $companyId): Lead {
+            // Serialize duplicate checks across Call History submissions for this company.
+            DB::table('companies')
+                ->where('id', $companyId)
+                ->lockForUpdate()
+                ->first(['id']);
+
+            $validated = $request->validate(
+                $this->callHistoryLeadRules($companyId)
+            );
+
+            return $this->createLeadRecord($request, $validated);
+        }, 3);
 
         return response()->json([
             'success' => true,

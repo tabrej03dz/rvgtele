@@ -17,6 +17,7 @@ use App\Http\Controllers\Api\DeviceCallLogController;
 use App\Http\Controllers\Api\MobileApkController;
 use App\Http\Controllers\Api\GetMoreLeadsController;
 use App\Http\Controllers\EmployeePushController;
+use App\Http\Controllers\LeadController;
 use App\Http\Controllers\RenewalCallHistoryController;
 use App\Http\Middleware\EnsureLeadWorkType;
 
@@ -114,6 +115,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/counts', 'counts')
             ->name('counts');
 
+        Route::get('/by-number', 'findByNumber')
+            ->middleware('permission:leads.view')
+            ->name('by-number');
 
         // Packages expiring within next 30 days
         Route::get(
@@ -531,6 +535,10 @@ Route::get(
         Route::get('/options', 'options');
         Route::get('/', 'index');
         Route::post('/', 'store');
+
+        Route::post('/from-call-history', [LeadController::class, 'storeFromCallHistory'])
+            ->middleware('permission:leads.create')
+            ->name('api.leads.from-call-history');
         Route::get('/by-number', 'findByNumber');
         Route::get('/{lead}', 'show');
         Route::put('/{lead}', 'update');

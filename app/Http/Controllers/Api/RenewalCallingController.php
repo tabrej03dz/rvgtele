@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Http\JsonResponse;
 
 class RenewalCallingController extends Controller
 {
@@ -362,6 +363,58 @@ class RenewalCallingController extends Controller
         return response()->json($leads);
     }
 
+    public function findByNumber(Request $request): JsonResponse
+{
+    $this->authorizeRenewalQueue($request);
+
+    $validated = $request->validate([
+        'mobile' => ['required', 'string', 'max:30', 'regex:/\A[0-9+(). -]+\z/'],
+    ]);
+
+    $mobile = $this->normalize($validated['mobile']);
+
+    if ($mobile === '') {
+        throw ValidationException::withMessages([
+            'mobile' => 'Enter a valid 10-digit Indian mobile number.',
+        ]);
+    }
+
+    $user = $request->user();
+
+    $lead = $this->findRenewalLeadByMobile(
+        (int) $user->company_id,
+        (int) $user->id,
+        $mobile
+    );
+
+    if (!$lead) {
+        return response()->json([
+            'success' => false,
+            'message' => 'Renewal lead not found for this mobile number.',
+            'data' => null,
+        ], 404)->header('Cache-Control', 'private, no-store');
+    }
+
+    return response()->json([
+        'success' => true,
+        'message' => 'Renewal lead fetched successfully.',
+        'data' => [
+            'id' => $lead->id,
+            'renewal_lead_id' => $lead->id,
+            'lead_type' => 'renewal',
+            'name' => $lead->name,
+            'business_name' => $lead->business_name,
+            'mobile' => $lead->phone,
+            'matched_mobile' => $mobile,
+            'city' => $lead->city,
+            'state' => $lead->state,
+            'customer_status' => $lead->customer_status,
+            'call_status' => $lead->call_status,
+            'is_hot' => $lead->is_hot,
+        ],
+    ])->header('Cache-Control', 'private, no-store');
+}
+
     public function callStatus(Request $request, RenewalLeadRecycling $recycling, ?int $renewalLead = null)
     {
         $user = $request->user();
@@ -482,8 +535,13 @@ class RenewalCallingController extends Controller
                 }
 
                 if ($lookupByNumber) {
-                    $lead = $this->findRenewalLeadByMobile($companyId, (int) $user->id, $mobile, $renewalLead);
-
+                    $lead = $this->findRenewalLeadByMobile(
+                    $companyId,
+                    (int) $user->id,
+                    $mobile,
+                    $renewalLead,
+                    lockForUpdate: true
+                );
                     if (!$lead && $direction === 'incoming') {
                         return null;
                     }
@@ -609,15 +667,16 @@ class RenewalCallingController extends Controller
     }
 
     private function findRenewalLeadByMobile(
-        int $companyId,
-        int $userId,
-        string $mobile,
-        ?int $requestedLeadId
+    int $companyId,
+    int $userId,
+    string $mobile,
+    ?int $requestedLeadId = null,
+    bool $lockForUpdate = false
     ): ?RenewalLead {
         $variants = [$mobile, '91' . $mobile, '0' . $mobile];
         $separators = ['+', ' ', '-', '(', ')', '.', "\t", "\r", "\n"];
 
-        return RenewalLead::query()
+        $query = RenewalLead::query()
             ->where('company_id', $companyId)
             ->whereNull('source_archived_at')
             ->where(function ($numbers) use ($variants, $separators) {
@@ -634,11 +693,21 @@ class RenewalCallingController extends Controller
                     );
                 }
             })
-            ->orderByRaw('CASE WHEN assigned_to = ? THEN 0 WHEN assigned_to IS NULL THEN 1 ELSE 2 END', [$userId])
-            ->orderByRaw('CASE WHEN id = ? THEN 0 ELSE 1 END', [$requestedLeadId])
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->first();
+            ->orderByRaw(
+                'CASE WHEN assigned_to = ? THEN 0 WHEN assigned_to IS NULL THEN 1 ELSE 2 END',
+                [$userId]
+            )
+            ->orderByRaw(
+                'CASE WHEN id = ? THEN 0 ELSE 1 END',
+                [$requestedLeadId]
+            )
+            ->orderBy('id');
+
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        return $query->first();
     }
 
     public function updateHot(Request $request, int $renewalLead)
