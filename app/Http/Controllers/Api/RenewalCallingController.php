@@ -395,6 +395,45 @@ class RenewalCallingController extends Controller
         ], 404)->header('Cache-Control', 'private, no-store');
     }
 
+    $today = now('Asia/Kolkata')->toDateString();
+
+    $lead->load([
+        'packages' => fn ($query) => $query
+            ->whereNull('source_removed_at')
+            ->whereNull('source_package_deleted_at')
+            ->orderByDesc('expiry_date')
+            ->orderByDesc('id'),
+    ]);
+
+    $packages = $lead->packages->map(function ($package) use ($today) {
+        $startDate = $package->start_date?->toDateString();
+        $expiryDate = $package->expiry_date?->toDateString();
+
+        $packageStatus = match (true) {
+            $expiryDate !== null && $expiryDate < $today => 'expired',
+            (string) $package->package_status !== '1' => 'inactive',
+            $startDate !== null && $startDate > $today => 'upcoming',
+            $startDate === null || $expiryDate === null => 'unknown',
+            default => 'active',
+        };
+
+        return [
+            'id' => $package->id,
+            'postimage_package_id' => $package->postimage_package_id,
+            'package_name' => $package->package_name,
+            'package_description' => $package->package_description,
+            'package_price' => $package->package_price,
+            'selling_price' => $package->selling_price,
+            'package_duration' => $package->package_duration,
+            'start_date' => $startDate,
+            'expiry_date' => $expiryDate,
+            'package_status' => $packageStatus,
+            'source_package_status' => $package->package_status,
+            'is_active' => $packageStatus === 'active',
+            'invoice_url' => $package->invoice_url,
+        ];
+    })->values();
+
     return response()->json([
         'success' => true,
         'message' => 'Renewal lead fetched successfully.',
@@ -411,6 +450,9 @@ class RenewalCallingController extends Controller
             'customer_status' => $lead->customer_status,
             'call_status' => $lead->call_status,
             'is_hot' => $lead->is_hot,
+            'total_packages' => $packages->count(),
+            'active_packages' => $packages->where('is_active', true)->count(),
+            'packages' => $packages,
         ],
     ])->header('Cache-Control', 'private, no-store');
 }
