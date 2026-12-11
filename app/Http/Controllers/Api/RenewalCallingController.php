@@ -363,7 +363,7 @@ class RenewalCallingController extends Controller
         return response()->json($leads);
     }
 
-    public function findByNumber(Request $request): JsonResponse
+public function findByNumber(Request $request): JsonResponse
 {
     $this->authorizeRenewalQueue($request);
 
@@ -394,6 +394,12 @@ class RenewalCallingController extends Controller
             'data' => null,
         ], 404)->header('Cache-Control', 'private, no-store');
     }
+
+    $status = match (strtolower(trim((string) $lead->customer_status))) {
+        '1', 'active' => 'active',
+        '0', 'inactive' => 'inactive',
+        default => 'unknown',
+    };
 
     $today = now('Asia/Kolkata')->toDateString();
 
@@ -436,6 +442,7 @@ class RenewalCallingController extends Controller
 
     return response()->json([
         'success' => true,
+        'status' => $status,
         'message' => 'Renewal lead fetched successfully.',
         'data' => [
             'id' => $lead->id,
@@ -447,6 +454,7 @@ class RenewalCallingController extends Controller
             'matched_mobile' => $mobile,
             'city' => $lead->city,
             'state' => $lead->state,
+            'status' => $status,
             'customer_status' => $lead->customer_status,
             'call_status' => $lead->call_status,
             'is_hot' => $lead->is_hot,
