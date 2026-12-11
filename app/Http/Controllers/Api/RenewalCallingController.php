@@ -35,9 +35,9 @@ class RenewalCallingController extends Controller
 
     public function counts(Request $request)
     {
-        $user = $request->user();
         $this->authorizeRenewalQueue($request);
 
+        $user = $request->user();
         $now = now('Asia/Kolkata');
 
         $count = function (string $status, ?string $expiryFilter = null) use ($user, $now): int {
@@ -48,8 +48,12 @@ class RenewalCallingController extends Controller
                 $expiryFilter,
                 $now
             )
+                ->when($expiryFilter === 'expired_two_months', function (Builder $query): void {
+                    $query->whereIn('renewal_leads.customer_status', ['0', 'inactive']);
+                })
                 ->where(function ($query) use ($user) {
-                    $query->where('assigned_to', $user->id)->orWhereNull('assigned_to');
+                    $query->where('assigned_to', $user->id)
+                        ->orWhereNull('assigned_to');
                 })
                 ->count();
         };
