@@ -381,12 +381,12 @@
                     ['Simple Leads', 'simple-leads.index', 'simple-leads.*', 'leads.view', 'users'],
                 ],
                 'Renewal CRM' => [
-                    ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'leads.view', 'calendar-clock'],
+                    ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'renewal-leads.view', 'calendar-clock'],
                     [
                         'Renewal Call History',
                         'renewal-call-history.index',
                         'renewal-call-history.*',
-                        'leads.view',
+                        'renewal-call-history.view',
                         'phone-call'
                     ],
                 ],
@@ -437,7 +437,7 @@
                         'Frozen Renewal Leads',
                         'frozen-renewal-leads.index',
                         'frozen-renewal-leads.*',
-                        'leads.view',
+                        'frozen-renewal-leads.view',
                         'snowflake',
                     ]]);
                 }
