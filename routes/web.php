@@ -219,7 +219,7 @@ Route::prefix('renewal-web-reminders')
         ->name('calling-crm.without-lead');
 
     Route::post('calling-crm/leads', [LeadController::class, 'storeFromCallHistory'])
-        ->middleware('permission:leads.create')
+        
         ->name('calling-crm.leads.store');
 
     Route::patch('calling-crm/leads/{lead}', [LeadController::class, 'updateFromCallHistory'])

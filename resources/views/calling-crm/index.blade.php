@@ -702,13 +702,12 @@
         </div>
 
         <div class="cr-header-actions">
-            @can('leads.create')
-                <button type="button" class="cr-button cr-primary" id="cr-open-lead-dialog"
-                    aria-haspopup="dialog" aria-controls="cr-lead-dialog">
-                    <i data-lucide="plus" class="cr-icon" aria-hidden="true"></i>
-                    Add Lead
-                </button>
-            @endcan
+            
+            <button type="button" class="cr-button cr-primary" id="cr-open-lead-dialog"
+                aria-haspopup="dialog" aria-controls="cr-lead-dialog">
+                <i data-lucide="plus" class="cr-icon" aria-hidden="true"></i>
+                Add Lead
+            </button>
 
             <a href="{{ route($reportRoute) }}" class="cr-button">
                 <i data-lucide="refresh-cw" class="cr-icon" aria-hidden="true"></i>
@@ -724,7 +723,7 @@
     </header>
 
 
-    @canany(['leads.create', 'leads.update'])
+    
         <div id="cr-lead-success" class="cr-lead-success" role="status"
             @if(!session('calling_crm_lead_updated')) hidden @endif>{{ session('calling_crm_lead_updated') }}</div>
 
@@ -782,7 +781,7 @@
                 </div>
             </form>
         </dialog>
-    @endcanany
+   
 
     {{-- Calling Overview Cards --}}
 
