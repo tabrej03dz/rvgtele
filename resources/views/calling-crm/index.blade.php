@@ -1925,9 +1925,9 @@
                                     <button type="button" class="cr-button" data-history-more hidden>Load older calls</button>
                                     @if($call->lead_id)
                                         <section class="cr-followups" data-history-followups>
-                                            <div class="cr-inline-head"><strong>Follow-ups</strong></div>
+                                            <div class="cr-inline-head"><strong>FeedBacks</strong></div>
                                             <div class="cr-inline-body" data-followups-body aria-live="polite"></div>
-                                            <button type="button" class="cr-button" data-followups-more hidden>Load older follow-ups</button>
+                                            <button type="button" class="cr-button" data-followups-more hidden>Load older Feedbacks</button>
                                         </section>
                                     @endif
                                 </div>
@@ -2299,7 +2299,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
         if (!append) state.body.replaceChildren();
         state.body.querySelector('[data-followups-error]')?.remove();
-        const loading = line(state.body, 'Loading follow-ups…');
+        const loading = line(state.body, 'Loading feedbacks…');
 
         try {
             const response = await fetch(url, {
@@ -2314,7 +2314,7 @@ document.addEventListener('DOMContentLoaded', function () {
             loading.remove();
 
             if (!append && page.data.length === 0) {
-                line(state.body, 'No follow-ups yet.');
+                line(state.body, 'No feedbacks yet.');
             }
 
             for (const followUp of page.data) {
@@ -2331,11 +2331,11 @@ document.addEventListener('DOMContentLoaded', function () {
 
             state.nextUrl = page.next_page_url;
             state.append = true;
-            state.more.textContent = 'Load older follow-ups';
+            state.more.textContent = 'Load older feedbacks';
             state.more.hidden = !state.nextUrl;
         } catch {
             if (version !== state.version) return;
-            loading.textContent = 'Could not load follow-ups.';
+            loading.textContent = 'Could not load feedbacks.';
             loading.dataset.followupsError = '';
             state.nextUrl = url;
             state.append = append;
