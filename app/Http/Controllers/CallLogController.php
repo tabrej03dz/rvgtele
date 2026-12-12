@@ -1159,6 +1159,7 @@ public function store(
                             'status',
                             'pending'
                         )
+                        ->where('is_feedback', false)
                         ->latest(
                             'id'
                         )

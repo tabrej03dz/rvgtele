@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\FollowUp;
 use App\Models\Lead;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -16,12 +17,7 @@ class CallHistoryReminderController extends Controller
     {
         $user = $request->user();
 
-        abort_unless(
-            $user->is_active && (
-                $user->hasRole('super_admin') || (int) $lead->assigned_to === (int) $user->id
-            ),
-            403
-        );
+        abort_unless($user->is_active && $user->can('calling-crm.view'), 403);
 
         $validated = $request->validate([
             'message' => ['required', 'string', 'max:500'],
@@ -42,27 +38,40 @@ class CallHistoryReminderController extends Controller
             ]);
         }
 
-        $now = now();
+        $feedback = DB::transaction(function () use ($user, $lead, $validated, $dueAt): FollowUp {
+            $lead = Lead::query()->lockForUpdate()->findOrFail($lead->id);
 
-        DB::table('call_history_reminders')->insert([
-            'user_id' => $user->id,
-            'lead_id' => $lead->id,
-            'lead_name' => $lead->name ?: "Lead #{$lead->id}",
-            'message' => $validated['message'],
-            'due_at' => $dueAt?->toDateTimeString(),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
+            abort_unless(
+                $user->hasRole('super_admin') || (
+                    (int) $lead->company_id === (int) $user->company_id
+                    && (int) $lead->assigned_to === (int) $user->id
+                ),
+                403
+            );
+
+            return $lead->followUps()->create([
+                'company_id' => $lead->company_id,
+                'assigned_to' => $lead->assigned_to ?: $user->id,
+                'created_by' => $user->id,
+                'type' => 'phone',
+                'priority' => 'normal',
+                'scheduled_at' => $dueAt?->setTimezone(config('app.timezone', 'UTC')),
+                'status' => $dueAt === null ? 'completed' : 'pending',
+                'completed_at' => $dueAt === null ? now() : null,
+                'notes' => $validated['message'],
+                'is_feedback' => true,
+            ]);
+        }, 3);
 
         return response()->json([
             'message' => $dueAt === null
-                ? 'Remark saved.'
-                : 'Reminder set for '
+                ? 'Feedback saved.'
+                : 'Feedback saved. Follow-up scheduled for '
                     . $dueAt->setTimezone('Asia/Kolkata')->format('d M Y, h:i A')
                     . ' IST.',
             'data' => [
                 'lead_id' => $lead->id,
-                'message' => $validated['message'],
+                'message' => $feedback->notes,
             ],
         ], 201);
     }

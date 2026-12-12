@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exports\CallingCrmLeadsExport;
 use App\Models\CallHistory;
 use App\Models\Category;
+use App\Models\FollowUp;
 use App\Models\Lead;
 use App\Models\Team;
 use App\Models\User;
@@ -618,18 +619,14 @@ class CallingCrmController extends Controller
             ->limit(1);
 
         $query->select('call_histories.*')->addSelect([
-            'latest_reminder_remark' => DB::table('call_history_reminders')
-                ->select('message')
-                ->whereColumn('call_history_reminders.lead_id', 'call_histories.lead_id')
-                ->when($visibleUserIds !== null, fn ($reminders) => $reminders
-                    ->whereIn('call_history_reminders.user_id', $visibleUserIds))
-                ->orderByDesc('id')
+            'latest_follow_up_note' => $this->visibleFollowUps($user)
+                ->select('notes')
+                ->whereColumn('follow_ups.lead_id', 'call_histories.lead_id')
+                ->orderByDesc('follow_ups.created_at')
+                ->orderByDesc('follow_ups.id')
                 ->limit(1),
-
-                
             'latest_call_status' => (clone $latestHistory)->select('latest_history.call_status'),
             'latest_call_type' => (clone $latestHistory)->select('latest_history.call_type'),
-            'latest_call_remarks' => (clone $latestHistory)->select('latest_history.remarks'),
         ]);
 
         $histories = $query
@@ -814,10 +811,49 @@ class CallingCrmController extends Controller
         );
     }
 
+    private function visibleFollowUps(User $user): Builder
+    {
+        $query = FollowUp::query();
+
+        if (!$user->hasRole('super_admin')) {
+            $visibleUserIds = $this->visibleUserIds($user);
+
+            $query->where('follow_ups.company_id', $user->company_id)
+                ->where(function (Builder $followUps) use ($visibleUserIds) {
+                    $followUps->whereIn('follow_ups.assigned_to', $visibleUserIds)
+                        ->orWhereIn('follow_ups.created_by', $visibleUserIds);
+                });
+        }
+
+        return $query;
+    }
+
     public function historyDetails(Request $request, int $history)
     {
         $scope = $this->visibleHistory($request);
         $anchor = (clone $scope)->with(['lead' => fn ($q) => $q->withTrashed()])->findOrFail($history);
+        if ($request->boolean('followups_only')) {
+            $followUps = $this->visibleFollowUps($request->user())
+                ->where('follow_ups.lead_id', $anchor->lead_id)
+                ->with(['createdBy:id,name', 'assignedUser:id,name'])
+                ->orderByDesc('follow_ups.created_at')
+                ->orderByDesc('follow_ups.id')
+                ->paginate(25, ['*'], 'followups_page')
+                ->appends(['followups_only' => 1]);
+
+            $followUps->through(fn (FollowUp $followUp) => [
+                'id' => $followUp->id,
+                'notes' => $followUp->notes,
+                'status' => $followUp->status,
+                'created_by' => $followUp->createdBy?->name,
+                'assigned_to' => $followUp->assignedUser?->name,
+                'created_at' => $followUp->created_at?->copy()->setTimezone('Asia/Kolkata')->format('d M Y, h:i A'),
+                'scheduled_at' => $followUp->scheduled_at?->copy()->setTimezone('Asia/Kolkata')->format('d M Y, h:i A'),
+            ]);
+
+            return response()->json($followUps)->header('Cache-Control', 'private, no-store');
+        }
+
         $number = $anchor->mobile ?: $anchor->lead?->mobile;
         $digits = preg_replace('/[^0-9]/', '', (string) $number);
         if (strlen($digits) === 12 && str_starts_with($digits, '91')) {

@@ -668,6 +668,8 @@
     .cr-inline-body { display:grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap:8px; }
     .cr-inline-body > strong, .cr-inline-body > p { grid-column:1 / -1; }
     .cr-history-entry { background:white; }
+    .cr-lead-detail-actions { justify-content:flex-end; }
+    .cr-followups { margin-top:12px; padding-top:12px; border-top:1px solid #e1e7ef; }
     .cr-history-chevron { transition: transform .15s; }
     [data-history-url][aria-expanded="true"] .cr-history-chevron { transform: rotate(180deg); }
     .cr-history-entry { border:1px solid #e1e7ef; border-radius:8px; padding:10px; margin-bottom:8px; }
@@ -1438,7 +1440,7 @@
 
                         <th>Duration / Calls</th>
 
-                        <th scope="col">Remark</th>
+                        <th scope="col">Feedback</th>
 
                         <th>Action</th>
 
@@ -1493,7 +1495,7 @@
                             $latestCallType = $call->lead_id
                                 ? $call->latest_call_type
                                 : $call->call_type;
-                            $remarkMessage = $call->latest_reminder_remark;
+                            $feedback = $call->latest_follow_up_note;
 
                             $dialed = $isDialedCall($call);
 
@@ -1522,8 +1524,10 @@
                                 && auth()->user()->is_active
                                 && (
                                     $isSuperAdmin
-                                    || (int) $lead->assigned_to
-                                        === (int) auth()->id()
+                                    || (
+                                        (int) $lead->company_id === (int) auth()->user()->company_id
+                                        && (int) $lead->assigned_to === (int) auth()->id()
+                                    )
                                 );
 
                         @endphp
@@ -1756,8 +1760,8 @@
 
                             <td>
                                 <div
-                                    @if($call->lead_id) data-reminder-remark="{{ $call->lead_id }}" @endif
-                                    style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ filled($remarkMessage) ? $remarkMessage : '—' }}</div>
+                                    @if($call->lead_id) data-lead-feedback="{{ $call->lead_id }}" @endif
+                                    style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ filled($feedback) ? $feedback : '—' }}</div>
                             </td>
 
                             {{-- Action Buttons --}}
@@ -1765,53 +1769,6 @@
                             <td>
 
                                 <div class="cr-row-actions">
-
-                                    @can('leads.update')
-                                        @if($canMarkSale)
-                                            <form method="POST"
-                                                action="{{ route('calling-crm.leads.sale', ['lead' => $lead->id]) }}"
-                                                onsubmit="return confirm('Mark this lead as sale?')">
-                                                @csrf
-                                                @method('PATCH')
-
-                                                <button type="submit" class="cr-button cr-primary">
-                                                    Mark as Sale
-                                                </button>
-                                            </form>
-                                        @endif
-                                    @endcan
-
-
-                                    @if($canUnmarkSale)
-                                        <form method="POST"
-                                            action="{{ route('calling-crm.leads.sale.undo', ['lead' => $lead->id]) }}"
-                                            onsubmit="return confirm('Undo sale for this lead?')">
-
-                                            @csrf
-                                            @method('PATCH')
-
-                                            <button type="submit" class="cr-button">
-                                                Undo Sale
-                                            </button>
-                                        </form>
-                                    @endif
-
-                                    @if(
-                                        $canSetReminder
-                                        && auth()->user()->can('leads.update')
-                                        && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id)
-                                    )
-                                        <form method="POST" action="{{ route('calling-crm.hot.update', ['lead' => $lead->id]) }}">
-                                            @csrf
-                                            @method('PATCH')
-
-                                            <input type="hidden" name="is_hot" value="{{ $lead->temperature === 'hot' ? 0 : 1 }}">
-
-                                            <button type="submit" class="cr-button">
-                                                {{ $lead->temperature === 'hot' ? 'Unmark Hot' : 'Mark Hot' }}
-                                            </button>
-                                        </form>
-                                    @endif
 
                                     @if($canSetReminder)
 
@@ -1830,7 +1787,7 @@
                                             <i data-lucide="bell-plus"
                                                 class="cr-icon"></i>
 
-                                            Remark
+                                            Feedback
 
                                         </button>
 
@@ -1848,6 +1805,7 @@
                                         class="cr-button"
                                         data-history-url="{{ route('calling-crm.history', ['history' => $call->id]) }}"
                                         data-history-name="{{ $leadName }} · {{ $mobile }}"
+                                        @if($call->lead_id) data-history-lead-id="{{ $call->lead_id }}" @endif
                                         aria-expanded="false"
                                         aria-controls="cr-inline-history-{{ $call->id }}">
 
@@ -1871,21 +1829,69 @@
                                         <div class="cr-inline-head">
                                             <strong>Lead Details</strong>
 
-                                            @can('leads.update')
-                                                @if((int) $lead->company_id === (int) auth()->user()->company_id)
-                                                    <button type="button" class="cr-button" data-lead-edit
-                                                        aria-haspopup="dialog" aria-controls="cr-lead-dialog"
-                                                        data-lead-update-url="{{ route('calling-crm.leads.update', ['lead' => $lead->id]) }}"
-                                                        data-name="{{ $lead->name }}"
-                                                        data-company-name="{{ $lead->company_name }}"
-                                                        data-mobile="{{ $lead->mobile }}"
-                                                        data-city="{{ $lead->city }}"
-                                                        data-state="{{ $lead->state }}"
-                                                        data-alternate-mobile="{{ $lead->alternate_mobile }}">
-                                                        Edit Lead
-                                                    </button>
+                                            <div class="cr-row-actions cr-lead-detail-actions">
+                                                @can('leads.update')
+                                                    @if((int) $lead->company_id === (int) auth()->user()->company_id)
+                                                        <button type="button" class="cr-button" data-lead-edit
+                                                            aria-haspopup="dialog" aria-controls="cr-lead-dialog"
+                                                            data-lead-update-url="{{ route('calling-crm.leads.update', ['lead' => $lead->id]) }}"
+                                                            data-name="{{ $lead->name }}"
+                                                            data-company-name="{{ $lead->company_name }}"
+                                                            data-mobile="{{ $lead->mobile }}"
+                                                            data-city="{{ $lead->city }}"
+                                                            data-state="{{ $lead->state }}"
+                                                            data-alternate-mobile="{{ $lead->alternate_mobile }}">
+                                                            Edit Lead
+                                                        </button>
+                                                    @endif
+                                                @endcan
+                                                @can('leads.update')
+                                                    @if($canMarkSale)
+                                                        <form method="POST"
+                                                            action="{{ route('calling-crm.leads.sale', ['lead' => $lead->id]) }}"
+                                                            onsubmit="return confirm('Mark this lead as sale?')">
+                                                            @csrf
+                                                            @method('PATCH')
+
+                                                            <button type="submit" class="cr-button cr-primary">
+                                                                Mark as Sale
+                                                            </button>
+                                                        </form>
+                                                    @endif
+                                                @endcan
+
+
+                                                @if($canUnmarkSale)
+                                                    <form method="POST"
+                                                        action="{{ route('calling-crm.leads.sale.undo', ['lead' => $lead->id]) }}"
+                                                        onsubmit="return confirm('Undo sale for this lead?')">
+
+                                                        @csrf
+                                                        @method('PATCH')
+
+                                                        <button type="submit" class="cr-button">
+                                                            Undo Sale
+                                                        </button>
+                                                    </form>
                                                 @endif
-                                            @endcan
+
+                                                @if(
+                                                    $canSetReminder
+                                                    && auth()->user()->can('leads.update')
+                                                    && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id)
+                                                )
+                                                    <form method="POST" action="{{ route('calling-crm.hot.update', ['lead' => $lead->id]) }}">
+                                                        @csrf
+                                                        @method('PATCH')
+
+                                                        <input type="hidden" name="is_hot" value="{{ $lead->temperature === 'hot' ? 0 : 1 }}">
+
+                                                        <button type="submit" class="cr-button">
+                                                            {{ $lead->temperature === 'hot' ? 'Remove Interest' : 'Interested lead' }}
+                                                        </button>
+                                                    </form>
+                                                @endif
+                                            </div>
 
                                         </div>
 
@@ -1917,6 +1923,13 @@
                                     </div>
                                     <div class="cr-inline-body" data-history-body aria-live="polite"></div>
                                     <button type="button" class="cr-button" data-history-more hidden>Load older calls</button>
+                                    @if($call->lead_id)
+                                        <section class="cr-followups" data-history-followups>
+                                            <div class="cr-inline-head"><strong>Follow-ups</strong></div>
+                                            <div class="cr-inline-body" data-followups-body aria-live="polite"></div>
+                                            <button type="button" class="cr-button" data-followups-more hidden>Load older follow-ups</button>
+                                        </section>
+                                    @endif
                                 </div>
                             </td>
                         </tr>
@@ -2280,12 +2293,80 @@ document.addEventListener('DOMContentLoaded', function () {
             state.nextUrl = url; state.retryAppend = append; more.hidden = false; more.textContent = "Retry"; loading.classList.add("cr-history-load-error");
         }
     }
+    async function loadFollowUps(state, url, append = false) {
+        const version = ++state.version;
+        state.more.hidden = true;
+
+        if (!append) state.body.replaceChildren();
+        state.body.querySelector('[data-followups-error]')?.remove();
+        const loading = line(state.body, 'Loading follow-ups…');
+
+        try {
+            const response = await fetch(url, {
+                credentials: 'same-origin',
+                headers: { Accept: 'application/json' },
+                cache: 'no-store',
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+
+            const page = await response.json();
+            if (version !== state.version) return;
+            loading.remove();
+
+            if (!append && page.data.length === 0) {
+                line(state.body, 'No follow-ups yet.');
+            }
+
+            for (const followUp of page.data) {
+                const entry = document.createElement('article');
+                entry.className = 'cr-history-entry';
+                const status = (followUp.status || '—').replaceAll('_', ' ').toUpperCase();
+                line(entry, status + ' · ' + (followUp.created_at || '—'), 'strong');
+                if (followUp.created_by) line(entry, 'Added by: ' + followUp.created_by);
+                if (followUp.assigned_to) line(entry, 'Assigned to: ' + followUp.assigned_to);
+                if (followUp.scheduled_at) line(entry, 'Scheduled: ' + followUp.scheduled_at + ' IST');
+                line(entry, followUp.notes || '—');
+                state.body.appendChild(entry);
+            }
+
+            state.nextUrl = page.next_page_url;
+            state.append = true;
+            state.more.textContent = 'Load older follow-ups';
+            state.more.hidden = !state.nextUrl;
+        } catch {
+            if (version !== state.version) return;
+            loading.textContent = 'Could not load follow-ups.';
+            loading.dataset.followupsError = '';
+            state.nextUrl = url;
+            state.append = append;
+            state.more.textContent = 'Retry';
+            state.more.hidden = false;
+        }
+    }
+
     document.querySelectorAll('[data-history-url]').forEach(button => {
         const row = document.getElementById(button.getAttribute('aria-controls'));
         if (!row) return;
         const state = {body: row.querySelector('[data-history-body]'), more: row.querySelector('[data-history-more]'), version: 0, nextUrl: null, retryAppend: true};
         const label = button.querySelector('[data-history-label]');
+        const followUpsSection = row.querySelector('[data-history-followups]');
+        const followUps = followUpsSection ? {
+            body: followUpsSection.querySelector('[data-followups-body]'),
+            more: followUpsSection.querySelector('[data-followups-more]'),
+            version: 0,
+            nextUrl: null,
+            append: false,
+        } : null;
+        const followUpsUrl = new URL(button.dataset.historyUrl, window.location.href);
+        followUpsUrl.searchParams.set('followups_only', '1');
+
         function closeHistory() {
+            if (followUps) {
+                followUps.version++;
+                followUps.body.replaceChildren();
+                followUps.nextUrl = null;
+                followUps.more.hidden = true;
+            }
             state.version++;
             state.body.querySelectorAll('audio').forEach(audio => audio.pause());
             state.body.replaceChildren();
@@ -2302,10 +2383,28 @@ document.addEventListener('DOMContentLoaded', function () {
             button.setAttribute('aria-expanded', 'true');
             label.textContent = 'Hide History';
             loadHistory(state, button.dataset.historyUrl);
+            if (followUps) loadFollowUps(followUps, followUpsUrl);
         });
         row.querySelector('[data-history-close]').addEventListener('click', closeHistory);
         state.more.addEventListener('click', () => {
             if (state.nextUrl) loadHistory(state, state.nextUrl, state.retryAppend);
+        });
+
+        if (followUps) {
+            button.addEventListener('calling-crm:refresh-followups', () => {
+                loadFollowUps(followUps, followUpsUrl);
+            });
+            followUps.more.addEventListener('click', () => {
+                if (followUps.nextUrl) loadFollowUps(followUps, followUps.nextUrl, followUps.append);
+            });
+        }
+    });
+
+    document.querySelector('.calling-report')?.addEventListener('calling-crm:feedback-saved', event => {
+        document.querySelectorAll('[data-history-lead-id][aria-expanded="true"]').forEach(button => {
+            if (button.dataset.historyLeadId === event.detail.leadId) {
+                button.dispatchEvent(new Event('calling-crm:refresh-followups'));
+            }
         });
     });
 

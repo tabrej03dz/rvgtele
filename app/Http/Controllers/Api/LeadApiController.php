@@ -4817,6 +4817,7 @@ public function saveCallResult(
                                 'pending'
                             )
 
+                            ->where('is_feedback', false)
                             ->latest(
                                 'id'
                             )

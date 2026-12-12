@@ -41,7 +41,7 @@
 <p class="call-reminder-confirmation" data-reminder-confirmation role="status"></p>
 
 <dialog id="call-reminder-dialog" aria-labelledby="call-reminder-title">
-    <h2 id="call-reminder-title">Set Reminder</h2>
+    <h2 id="call-reminder-title">Add Feedback</h2>
     <div class="reminder-summary">
         <div><small>Lead / Business</small><strong data-reminder-lead></strong></div>
         <div><small>Lead ID</small><strong data-reminder-value="leadId"></strong></div>
@@ -55,12 +55,12 @@
         @csrf
 
         <label>
-            Remark Message
+            Feedback
             <textarea name="message" rows="5" maxlength="500" required autofocus></textarea>
         </label>
 
         <label>
-            Date &amp; Time (IST, optional)
+            Follow-up date &amp; time (IST, optional)
             <input type="datetime-local" name="remind_at">
         </label>
 
@@ -68,7 +68,7 @@
 
         <div class="reminder-actions">
             <button type="button" class="cr-button" data-reminder-close>Cancel</button>
-            <button type="submit" class="cr-button cr-primary">Save Reminder</button>
+            <button type="submit" class="cr-button cr-primary">Save Feedback</button>
         </div>
     </form>
 </dialog>
@@ -127,17 +127,20 @@
             const data = await response.json().catch(() => ({}));
 
             if (!response.ok) {
-                throw new Error(data.message || 'Unable to save the reminder. Please try again.');
+                throw new Error(data.message || 'Unable to save feedback. Please try again.');
             }
 
             dialog.close();
             const saved = data.data;
 
-            report.querySelectorAll('[data-reminder-remark]').forEach(cell => {
-                if (cell.dataset.reminderRemark === String(saved.lead_id)) {
+            report.querySelectorAll('[data-lead-feedback]').forEach(cell => {
+                if (cell.dataset.leadFeedback === String(saved.lead_id)) {
                     cell.textContent = saved.message;
                 }
             });
+            report.dispatchEvent(new CustomEvent('calling-crm:feedback-saved', {
+                detail: { leadId: String(saved.lead_id) },
+            }));
             confirmation.textContent = data.message;
             confirmation.scrollIntoView({ block: 'nearest' });
         } catch (exception) {
