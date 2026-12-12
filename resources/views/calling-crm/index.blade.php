@@ -932,7 +932,7 @@
                     <label for="cr-hot-only">Lead Type</label>
                     <select id="cr-hot-only" name="hot_only" class="cr-input">
                         <option value="">All Leads</option>
-                        <option value="1" @selected(!empty($filters['hot_only']))>Hot Leads Only</option>
+                        <option value="1" @selected(!empty($filters['hot_only']))>Interested Leads Only</option>
                     </select>
                 </div>
 
