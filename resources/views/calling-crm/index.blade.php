@@ -1493,9 +1493,7 @@
                             $latestCallType = $call->lead_id
                                 ? $call->latest_call_type
                                 : $call->call_type;
-                            $latestCallRemark = $call->lead_id
-                                ? $call->latest_call_remarks
-                                : $call->remarks;
+                            $remarkMessage = $call->latest_reminder_remark;
 
                             $dialed = $isDialedCall($call);
 
@@ -1757,7 +1755,9 @@
                             </td>
 
                             <td>
-                                <div style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ filled($latestCallRemark) ? $latestCallRemark : '—' }}</div>
+                                <div
+                                    @if($call->lead_id) data-reminder-remark="{{ $call->lead_id }}" @endif
+                                    style="min-width: 180px; max-width: 280px; white-space: pre-wrap; overflow-wrap: anywhere;">{{ filled($remarkMessage) ? $remarkMessage : '—' }}</div>
                             </td>
 
                             {{-- Action Buttons --}}
@@ -1830,7 +1830,7 @@
                                             <i data-lucide="bell-plus"
                                                 class="cr-icon"></i>
 
-                                            Set Reminder
+                                            Remark
 
                                         </button>
 

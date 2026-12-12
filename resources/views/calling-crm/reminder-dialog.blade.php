@@ -55,7 +55,7 @@
         @csrf
 
         <label>
-            Reminder Message
+            Remark Message
             <textarea name="message" rows="5" maxlength="500" required autofocus></textarea>
         </label>
 
