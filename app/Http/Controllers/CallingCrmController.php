@@ -21,7 +21,7 @@ class CallingCrmController extends Controller
 {
     private const DEFAULT_PER_PAGE = 50;
 
-    private const MAX_PER_PAGE = 500;
+    private const MAX_PER_PAGE = 2000;
 
     private const NOT_ANSWERED_STATUSES = [
         'not_answered',
