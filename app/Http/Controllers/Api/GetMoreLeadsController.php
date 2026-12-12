@@ -1625,51 +1625,43 @@ public function store(Request $request)
         // Apply selected state and category
         $applyFilters($pool);
 
-        /*
-        |--------------------------------------------------------------------------
-        | Demo city priority
-        |--------------------------------------------------------------------------
-        */
-
+        $demoCities = $previous ? $this->demoCities($previous) : collect();
         $selected = collect();
 
-        if ($previous) {
+        // Exhaust eligible leads without call history before using previously called leads.
+        $priorityPools = [
+            (clone $pool)->doesntHave('callHistories'),
+            (clone $pool)->has('callHistories'),
+        ];
 
-            $demoCities = $this->demoCities($previous);
-
+        foreach ($priorityPools as $priorityPool) {
             if ($demoCities->isNotEmpty()) {
+                $demoPool = (clone $priorityPool)
+                    ->whereIn(
+                        DB::raw("LOWER(TRIM(COALESCE(leads.city, '')))"),
+                        $demoCities->all()
+                    )
+                    ->whereNotIn('leads.id', $selected->pluck('id')->all());
 
-                $demoPool = clone $pool;
-
-                $demoPool->whereIn(
-                    DB::raw(
-                        "LOWER(TRIM(COALESCE(leads.city, '')))"
-                    ),
-                    $demoCities->all()
-                );
-
-                $selected = $this->pickLeads(
-                    $demoPool
+                $selected = $selected->merge(
+                    $this->pickLeads($demoPool, self::BATCH_SIZE - $selected->count())
                 );
             }
-        }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Fallback to normal leads
-        |--------------------------------------------------------------------------
-        |
-        | Category and state filters remain applied.
-        | Demo city is not mandatory.
-        |
-        */
+            $remaining = self::BATCH_SIZE - $selected->count();
 
-        if ($selected->isEmpty()) {
+            if ($remaining > 0) {
+                $remainingPool = (clone $priorityPool)
+                    ->whereNotIn('leads.id', $selected->pluck('id')->all());
 
-            $selected = $this->pickLeads(
-                clone $pool
-            );
+                $selected = $selected->merge(
+                    $this->pickLeads($remainingPool, $remaining)
+                );
+            }
 
+            if ($selected->count() === self::BATCH_SIZE) {
+                break;
+            }
         }
 
         /*
@@ -1979,7 +1971,7 @@ public function store(Request $request)
     |--------------------------------------------------------------------------
     */
 
-private function pickLeads($pool): Collection
+private function pickLeads($pool, int $limit): Collection
 {
     /*
     |--------------------------------------------------------------------------
@@ -2007,7 +1999,7 @@ private function pickLeads($pool): Collection
             $cityExpression
         )
         ->orderBy('first_id')
-        ->limit(self::BATCH_SIZE)
+        ->limit($limit)
         ->pluck('city_key');
 
     $selected = collect();
@@ -2020,7 +2012,7 @@ private function pickLeads($pool): Collection
 
     while (
         $cities->isNotEmpty() &&
-        $selected->count() < self::BATCH_SIZE
+        $selected->count() < $limit
     ) {
 
         $nextCities = collect();
@@ -2049,7 +2041,7 @@ private function pickLeads($pool): Collection
             $nextCities->push($city);
 
             if (
-                $selected->count() >= self::BATCH_SIZE
+                $selected->count() >= $limit
             ) {
                 break;
             }
@@ -2065,7 +2057,7 @@ private function pickLeads($pool): Collection
     */
 
     $remaining =
-        self::BATCH_SIZE - $selected->count();
+        $limit - $selected->count();
 
     if ($remaining > 0) {
 
