@@ -21,12 +21,31 @@ class CallingActivityService
 
     public function isLunch(CarbonImmutable $now): bool
     {
+        [$start, $end] = $this->lunchWindow($now);
+
+        return $now->greaterThanOrEqualTo($start) && $now->lessThan($end);
+    }
+
+    public function callIdleSeconds(CarbonImmutable $from, CarbonImmutable $now): int
+    {
+        [$lunchStart, $lunchEnd] = $this->lunchWindow($now);
+
+        $fromTimestamp = $from->getTimestamp();
+        $nowTimestamp = $now->getTimestamp();
+        $lunchOverlap = max(0, min($nowTimestamp, $lunchEnd->getTimestamp())
+            - max($fromTimestamp, $lunchStart->getTimestamp()));
+
+        return max(0, $nowTimestamp - $fromTimestamp - $lunchOverlap);
+    }
+
+    private function lunchWindow(CarbonImmutable $now): array
+    {
         $india = $now->setTimezone('Asia/Kolkata');
 
-        $start = $india->setTimeFromTimeString(config('call_idle_reminders.lunch_start'));
-        $end = $india->setTimeFromTimeString(config('call_idle_reminders.lunch_end'));
-
-        return $india->greaterThanOrEqualTo($start) && $india->lessThan($end);
+        return [
+            $india->setTimeFromTimeString(config('call_idle_reminders.lunch_start')),
+            $india->setTimeFromTimeString(config('call_idle_reminders.lunch_end')),
+        ];
     }
 
     public static function stateTable(bool $renewal): string
@@ -252,9 +271,9 @@ class CallingActivityService
             'last_recorded_call' => $lastRecordedCall,
             'recorded_call_seconds' => $lastRecordedCall === null
                 ? null
-                : $now->getTimestamp() - $lastRecordedCall->getTimestamp(),
+                : $this->callIdleSeconds($lastRecordedCall, $now),
             'demo' => $lastDemo,
-            'call_seconds' => $now->getTimestamp() - $lastCall->getTimestamp(),
+            'call_seconds' => $this->callIdleSeconds($lastCall, $now),
             'demo_seconds' => $now->getTimestamp() - $lastDemo->getTimestamp(),
             'calling_without_demo' => $hasCall
                 && $lastCall->greaterThan($lastDemo)

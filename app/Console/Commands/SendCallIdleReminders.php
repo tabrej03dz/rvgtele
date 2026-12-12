@@ -240,7 +240,7 @@ class SendCallIdleReminders extends Command
                                 : 'ENABLED'
                         ));
                     }
-                    $due = $this->due($snapshot, $sent, $now);
+                    $due = $this->due($snapshot, $sent, $now, $activity);
 
                     foreach ($due as $lane => $stage) {
                         $previous = (string) ($sent[$lane]['wording'] ?? '');
@@ -300,7 +300,8 @@ class SendCallIdleReminders extends Command
     private function due(
         array $activity,
         array $sent,
-        CarbonImmutable $now
+        CarbonImmutable $now,
+        CallingActivityService $callingActivity,
     ): array
     {
         $due = [];
@@ -325,7 +326,13 @@ class SendCallIdleReminders extends Command
             )) {
                 $due['call'] = 'call_30';
 
-            } elseif ($this->elapsed($call, $now, 10)) {
+            } elseif (
+                !isset($call['sent_at'])
+                || $callingActivity->callIdleSeconds(
+                    CarbonImmutable::parse($call['sent_at'], $now->timezone),
+                    $now,
+                ) >= 600
+            ) {
 
                 $due['call'] = 'call_repeat';
             }
@@ -464,7 +471,7 @@ class SendCallIdleReminders extends Command
         $snapshot = $activity->snapshot($userId, $state, $now, renewal: $renewal);
         $drafts = [];
 
-        foreach ($this->due($snapshot, $sent, $now) as $lane => $stage) {
+        foreach ($this->due($snapshot, $sent, $now, $activity) as $lane => $stage) {
             $drafts[$lane] = [
                 'stage' => $stage,
                 'text' => $messages->draft($stage, (string) ($sent[$lane]['wording'] ?? '')),
