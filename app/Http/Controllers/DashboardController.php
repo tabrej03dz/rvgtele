@@ -316,772 +316,771 @@ class DashboardController extends Controller
         return ['name' => $employee->name, 'duration' => $duration];
     }
 
-public function showEmployee(Request $request, User $employee): View
+    public function showEmployee(Request $request, User $employee): View
+    {
 
-{
+        $authUser = $request->user();
 
-    $authUser = $request->user();
 
 
+        /*
 
-    /*
+        |--------------------------------------------------------------------------
 
-    |--------------------------------------------------------------------------
+        | Permission
 
-    | Permission
+        |--------------------------------------------------------------------------
 
-    |--------------------------------------------------------------------------
+        */
 
-    */
 
 
+        abort_unless(
 
-    abort_unless(
+            $authUser->hasAnyRole(['super_admin', 'admin']),
 
-        $authUser->hasAnyRole(['super_admin', 'admin']),
-
-        403
-
-    );
-
-
-
-    /*
-
-    |--------------------------------------------------------------------------
-
-    | Company Security
-
-    |--------------------------------------------------------------------------
-
-    |
-
-    | Dusri company ka employee URL change karke open na ho.
-
-    |
-
-    */
-
-
-
-    abort_unless(
-
-        (int) $employee->company_id === (int) $authUser->company_id,
-
-        404
-
-    );
-
-
-
-    $companyId = (int) $authUser->company_id;
-
-    $employeeId = (int) $employee->id;
-
-
-
-    /*
-
-    |--------------------------------------------------------------------------
-
-    | Filters
-
-    |--------------------------------------------------------------------------
-
-    */
-
-
-
-    $validated = $request->validate([
-
-        'period' => [
-
-            'nullable',
-
-            'in:today,month,all,custom',
-
-        ],
-
-
-
-        'from' => [
-
-            'nullable',
-
-            'date',
-
-        ],
-
-
-
-        'to' => [
-
-            'nullable',
-
-            'date',
-
-            'after_or_equal:from',
-
-        ],
-
-
-
-        'search' => [
-
-            'nullable',
-
-            'string',
-
-            'max:255',
-
-        ],
-
-    ]);
-
-
-
-    $period = $validated['period'] ?? 'today';
-
-
-
-    $from = $validated['from'] ?? null;
-
-    $to = $validated['to'] ?? null;
-
-    $search = trim($validated['search'] ?? '');
-
-
-
-    /*
-
-    |--------------------------------------------------------------------------
-
-    | Date Range
-
-    |--------------------------------------------------------------------------
-
-    */
-
-
-
-    if ($period === 'today') {
-
-
-
-        $dateFrom = now()->startOfDay();
-
-        $dateTo = now()->endOfDay();
-
-
-
-        $periodLabel = 'Today';
-
-
-
-    } elseif ($period === 'month') {
-
-
-
-        $dateFrom = now()->startOfMonth();
-
-        $dateTo = now()->endOfDay();
-
-
-
-        $periodLabel = 'This Month';
-
-
-
-    } elseif ($period === 'custom' && $from && $to) {
-
-
-
-        $dateFrom = \Carbon\Carbon::parse($from)->startOfDay();
-
-        $dateTo = \Carbon\Carbon::parse($to)->endOfDay();
-
-
-
-        $periodLabel =
-
-            $dateFrom->format('d M Y')
-
-            . ' - '
-
-            . $dateTo->format('d M Y');
-
-
-
-    } else {
-
-
-
-        $period = 'all';
-
-
-
-        $dateFrom = null;
-
-        $dateTo = null;
-
-
-
-        $periodLabel = 'All Time';
-
-    }
-
-
-
-    /*
-
-    |--------------------------------------------------------------------------
-
-    | Employee Lead IDs
-
-    |--------------------------------------------------------------------------
-
-    */
-
-
-
-    $employeeLeadIds = Lead::query()
-
-        ->where('company_id', $companyId)
-
-        ->where('assigned_to', $employeeId)
-
-        ->pluck('id');
-
-
-
-    /*
-
-    |--------------------------------------------------------------------------
-
-    | Total Assigned Leads
-
-    |--------------------------------------------------------------------------
-
-    */
-
-
-
-    $totalAssignedLeads = $employeeLeadIds->count();
-
-
-
-    /*
-
-    |--------------------------------------------------------------------------
-
-    | Calls
-
-    |--------------------------------------------------------------------------
-
-    */
-
-
-
-    $callsQuery = CallLog::query()
-
-        ->where('company_id', $companyId)
-
-        ->whereIn('lead_id', $employeeLeadIds);
-
-
-
-    if ($dateFrom && $dateTo) {
-
-        $callsQuery->whereBetween(
-
-            'created_at',
-
-            [$dateFrom, $dateTo]
+            403
 
         );
 
-    }
+
+
+        /*
+
+        |--------------------------------------------------------------------------
+
+        | Company Security
+
+        |--------------------------------------------------------------------------
+
+        |
+
+        | Dusri company ka employee URL change karke open na ho.
+
+        |
+
+        */
 
 
 
-    /*
+        abort_unless(
 
-    |--------------------------------------------------------------------------
+            (int) $employee->company_id === (int) $authUser->company_id,
 
-    | Search
+            404
 
-    |--------------------------------------------------------------------------
-
-    |
-
-    | Search Lead Name / Mobile
-
-    |
-
-    */
+        );
 
 
 
-    if ($search !== '') {
+        $companyId = (int) $authUser->company_id;
+
+        $employeeId = (int) $employee->id;
 
 
 
-        $matchingLeadIds = Lead::query()
+        /*
+
+        |--------------------------------------------------------------------------
+
+        | Filters
+
+        |--------------------------------------------------------------------------
+
+        */
+
+
+
+        $validated = $request->validate([
+
+            'period' => [
+
+                'nullable',
+
+                'in:today,month,all,custom',
+
+            ],
+
+
+
+            'from' => [
+
+                'nullable',
+
+                'date',
+
+            ],
+
+
+
+            'to' => [
+
+                'nullable',
+
+                'date',
+
+                'after_or_equal:from',
+
+            ],
+
+
+
+            'search' => [
+
+                'nullable',
+
+                'string',
+
+                'max:255',
+
+            ],
+
+        ]);
+
+
+
+        $period = $validated['period'] ?? 'today';
+
+
+
+        $from = $validated['from'] ?? null;
+
+        $to = $validated['to'] ?? null;
+
+        $search = trim($validated['search'] ?? '');
+
+
+
+        /*
+
+        |--------------------------------------------------------------------------
+
+        | Date Range
+
+        |--------------------------------------------------------------------------
+
+        */
+
+
+
+        if ($period === 'today') {
+
+
+
+            $dateFrom = now()->startOfDay();
+
+            $dateTo = now()->endOfDay();
+
+
+
+            $periodLabel = 'Today';
+
+
+
+        } elseif ($period === 'month') {
+
+
+
+            $dateFrom = now()->startOfMonth();
+
+            $dateTo = now()->endOfDay();
+
+
+
+            $periodLabel = 'This Month';
+
+
+
+        } elseif ($period === 'custom' && $from && $to) {
+
+
+
+            $dateFrom = \Carbon\Carbon::parse($from)->startOfDay();
+
+            $dateTo = \Carbon\Carbon::parse($to)->endOfDay();
+
+
+
+            $periodLabel =
+
+                $dateFrom->format('d M Y')
+
+                . ' - '
+
+                . $dateTo->format('d M Y');
+
+
+
+        } else {
+
+
+
+            $period = 'all';
+
+
+
+            $dateFrom = null;
+
+            $dateTo = null;
+
+
+
+            $periodLabel = 'All Time';
+
+        }
+
+
+
+        /*
+
+        |--------------------------------------------------------------------------
+
+        | Employee Lead IDs
+
+        |--------------------------------------------------------------------------
+
+        */
+
+
+
+        $employeeLeadIds = Lead::query()
 
             ->where('company_id', $companyId)
 
             ->where('assigned_to', $employeeId)
 
-            ->where(function ($query) use ($search) {
-
-
-
-                $query
-
-                    ->where(
-
-                        'name',
-
-                        'like',
-
-                        '%' . $search . '%'
-
-                    )
-
-                    ->orWhere(
-
-                        'mobile',
-
-                        'like',
-
-                        '%' . $search . '%'
-
-                    )
-
-                    ->orWhere(
-
-                        'company_name',
-
-                        'like',
-
-                        '%' . $search . '%'
-
-                    );
-
-            })
-
             ->pluck('id');
 
 
 
-        $callsQuery->whereIn(
+        /*
 
-            'lead_id',
+        |--------------------------------------------------------------------------
 
-            $matchingLeadIds
+        | Total Assigned Leads
 
-        );
+        |--------------------------------------------------------------------------
 
-    }
+        */
 
 
 
-    /*
+        $totalAssignedLeads = $employeeLeadIds->count();
 
-    |--------------------------------------------------------------------------
 
-    | Total Calls
 
-    |--------------------------------------------------------------------------
+        /*
 
-    */
+        |--------------------------------------------------------------------------
 
+        | Calls
 
+        |--------------------------------------------------------------------------
 
-    $totalCalls = (clone $callsQuery)->count();
+        */
 
 
 
-    /*
+        $callsQuery = CallLog::query()
 
-    |--------------------------------------------------------------------------
+            ->where('company_id', $companyId)
 
-    | Connected Calls
+            ->whereIn('lead_id', $employeeLeadIds);
 
-    |--------------------------------------------------------------------------
 
-    */
 
+        if ($dateFrom && $dateTo) {
 
+            $callsQuery->whereBetween(
 
-    $connectedCalls = (clone $callsQuery)
+                'created_at',
 
-        ->whereHas(
+                [$dateFrom, $dateTo]
 
-            'disposition',
+            );
 
-            function (Builder $query) {
+        }
 
 
 
-                $query->where(
+        /*
 
-                    'type',
+        |--------------------------------------------------------------------------
 
-                    'connected'
+        | Search
 
-                );
+        |--------------------------------------------------------------------------
 
-            }
+        |
 
-        )
+        | Search Lead Name / Mobile
 
-        ->count();
+        |
 
+        */
 
 
-    /*
 
-    |--------------------------------------------------------------------------
+        if ($search !== '') {
 
-    | Calls Without Disposition
 
-    |--------------------------------------------------------------------------
 
-    */
+            $matchingLeadIds = Lead::query()
 
+                ->where('company_id', $companyId)
 
+                ->where('assigned_to', $employeeId)
 
-    $withoutDisposition = (clone $callsQuery)
+                ->where(function ($query) use ($search) {
 
-        ->whereNull('call_disposition_id')
 
-        ->count();
 
+                    $query
 
+                        ->where(
 
-    /*
-    |--------------------------------------------------------------------------
-    | Demo Sent
-    |--------------------------------------------------------------------------
-    |
-    | Lead.demo_send se nahi.
-    | Call disposition name = Demo ke unique leads.
-    |
-    */
+                            'name',
 
-    $demoQuery = (clone $callsQuery)
-        ->whereHas(
-            'disposition',
-            function (Builder $query) {
-                $query->whereRaw(
-                    "LOWER(TRIM(name)) = ?",
-                    ['demo']
-                );
-            }
-        );
+                            'like',
 
-    $demoSent = $demoQuery
-        ->distinct()
-        ->count('lead_id');
+                            '%' . $search . '%'
 
+                        )
 
-    /*
+                        ->orWhere(
 
-    |--------------------------------------------------------------------------
+                            'mobile',
 
-    | Follow-ups
+                            'like',
 
-    |--------------------------------------------------------------------------
+                            '%' . $search . '%'
 
-    */
+                        )
 
+                        ->orWhere(
 
+                            'company_name',
 
-    $followUpQuery = FollowUp::query()
+                            'like',
 
-        ->where('company_id', $companyId)
+                            '%' . $search . '%'
 
-        ->whereIn('lead_id', $employeeLeadIds);
+                        );
 
+                })
 
+                ->pluck('id');
 
-    if ($dateFrom && $dateTo) {
 
-        $followUpQuery->whereBetween(
 
-            'scheduled_at',
+            $callsQuery->whereIn(
 
-            [$dateFrom, $dateTo]
+                'lead_id',
 
-        );
+                $matchingLeadIds
 
-    }
+            );
 
+        }
 
 
-    $totalFollowUps = (clone $followUpQuery)->count();
 
+        /*
 
+        |--------------------------------------------------------------------------
 
-    $pendingFollowUps = (clone $followUpQuery)
+        | Total Calls
 
-        ->where('status', 'pending')
+        |--------------------------------------------------------------------------
 
-        ->count();
+        */
 
 
 
-    $completedFollowUps = (clone $followUpQuery)
+        $totalCalls = (clone $callsQuery)->count();
 
-        ->where('status', 'completed')
 
-        ->count();
 
+        /*
 
+        |--------------------------------------------------------------------------
 
-    $overdueFollowUps = (clone $followUpQuery)
+        | Connected Calls
 
-        ->where('status', 'pending')
+        |--------------------------------------------------------------------------
 
-        ->where('scheduled_at', '<', now())
+        */
 
-        ->count();
 
 
+        $connectedCalls = (clone $callsQuery)
 
-    /*
+            ->whereHas(
 
-    |--------------------------------------------------------------------------
+                'disposition',
 
-    | Disposition Statistics
+                function (Builder $query) {
 
-    |--------------------------------------------------------------------------
 
-    */
 
+                    $query->where(
 
+                        'type',
 
-    $dispositionCounts = (clone $callsQuery)
+                        'connected'
 
-        ->whereNotNull('call_disposition_id')
+                    );
 
-        ->select('call_disposition_id')
+                }
 
-        ->selectRaw('COUNT(*) as total')
+            )
 
-        ->groupBy('call_disposition_id')
+            ->count();
 
-        ->pluck(
 
-            'total',
 
-            'call_disposition_id'
+        /*
 
-        );
+        |--------------------------------------------------------------------------
 
+        | Calls Without Disposition
 
+        |--------------------------------------------------------------------------
 
-    $dispositions = CallDisposition::query()
+        */
 
-        ->where('company_id', $companyId)
 
-        ->orderBy('id')
 
-        ->get()
+        $withoutDisposition = (clone $callsQuery)
 
-        ->map(function ($disposition) use (
+            ->whereNull('call_disposition_id')
 
-            $dispositionCounts
+            ->count();
 
-        ) {
 
 
+        /*
+        |--------------------------------------------------------------------------
+        | Demo Sent
+        |--------------------------------------------------------------------------
+        |
+        | Lead.demo_send se nahi.
+        | Call disposition name = Demo ke unique leads.
+        |
+        */
 
-            return [
+        $demoQuery = (clone $callsQuery)
+            ->whereHas(
+                'disposition',
+                function (Builder $query) {
+                    $query->whereRaw(
+                        "LOWER(TRIM(name)) = ?",
+                        ['demo']
+                    );
+                }
+            );
 
-                'id' => $disposition->id,
+        $demoSent = $demoQuery
+            ->distinct()
+            ->count('lead_id');
 
 
+        /*
 
-                'name' => $disposition->name,
+        |--------------------------------------------------------------------------
 
+        | Follow-ups
 
+        |--------------------------------------------------------------------------
 
-                'type' => $disposition->type,
+        */
 
 
 
-                'total' => (int) (
+        $followUpQuery = FollowUp::query()
 
-                    $dispositionCounts[
+            ->where('company_id', $companyId)
 
-                        $disposition->id
+            ->whereIn('lead_id', $employeeLeadIds);
 
-                    ] ?? 0
 
-                ),
 
-            ];
+        if ($dateFrom && $dateTo) {
 
-        });
+            $followUpQuery->whereBetween(
 
+                'scheduled_at',
 
+                [$dateFrom, $dateTo]
 
-    /*
+            );
 
-    |--------------------------------------------------------------------------
+        }
 
-    | Call Logs
 
-    |--------------------------------------------------------------------------
 
-    */
+        $totalFollowUps = (clone $followUpQuery)->count();
 
 
 
-    $callLogs = (clone $callsQuery)
+        $pendingFollowUps = (clone $followUpQuery)
 
-        ->with([
+            ->where('status', 'pending')
 
-            'disposition',
+            ->count();
 
-        ])
 
-        ->latest('created_at')
 
-        ->paginate(25)
+        $completedFollowUps = (clone $followUpQuery)
 
-        ->withQueryString();
+            ->where('status', 'completed')
 
+            ->count();
 
 
-    /*
 
-    |--------------------------------------------------------------------------
+        $overdueFollowUps = (clone $followUpQuery)
 
-    | Lead Information For Call Table
+            ->where('status', 'pending')
 
-    |--------------------------------------------------------------------------
+            ->where('scheduled_at', '<', now())
 
-    */
+            ->count();
 
 
 
-    $callLeadIds = $callLogs
+        /*
 
-        ->getCollection()
+        |--------------------------------------------------------------------------
 
-        ->pluck('lead_id')
+        | Disposition Statistics
 
-        ->filter()
+        |--------------------------------------------------------------------------
 
-        ->unique();
+        */
 
 
 
-    $callLeads = Lead::query()
+        $dispositionCounts = (clone $callsQuery)
 
-        ->where('company_id', $companyId)
+            ->whereNotNull('call_disposition_id')
 
-        ->whereIn('id', $callLeadIds)
+            ->select('call_disposition_id')
 
-        ->get([
+            ->selectRaw('COUNT(*) as total')
 
-            'id',
+            ->groupBy('call_disposition_id')
 
-            'name',
+            ->pluck(
 
-            'mobile',
+                'total',
 
-            'company_name',
+                'call_disposition_id'
 
-        ])
+            );
 
-        ->keyBy('id');
 
 
+        $dispositions = CallDisposition::query()
 
-    /*
+            ->where('company_id', $companyId)
 
-    |--------------------------------------------------------------------------
+            ->orderBy('id')
 
-    | Return
+            ->get()
 
-    |--------------------------------------------------------------------------
+            ->map(function ($disposition) use (
 
-    */
+                $dispositionCounts
 
+            ) {
 
 
-    return view(
 
-        'employee',
+                return [
 
-        compact(
+                    'id' => $disposition->id,
+
+
+
+                    'name' => $disposition->name,
+
+
+
+                    'type' => $disposition->type,
+
+
+
+                    'total' => (int) (
+
+                        $dispositionCounts[
+
+                            $disposition->id
+
+                        ] ?? 0
+
+                    ),
+
+                ];
+
+            });
+
+
+
+        /*
+
+        |--------------------------------------------------------------------------
+
+        | Call Logs
+
+        |--------------------------------------------------------------------------
+
+        */
+
+
+
+        $callLogs = (clone $callsQuery)
+
+            ->with([
+
+                'disposition',
+
+            ])
+
+            ->latest('created_at')
+
+            ->paginate(25)
+
+            ->withQueryString();
+
+
+
+        /*
+
+        |--------------------------------------------------------------------------
+
+        | Lead Information For Call Table
+
+        |--------------------------------------------------------------------------
+
+        */
+
+
+
+        $callLeadIds = $callLogs
+
+            ->getCollection()
+
+            ->pluck('lead_id')
+
+            ->filter()
+
+            ->unique();
+
+
+
+        $callLeads = Lead::query()
+
+            ->where('company_id', $companyId)
+
+            ->whereIn('id', $callLeadIds)
+
+            ->get([
+
+                'id',
+
+                'name',
+
+                'mobile',
+
+                'company_name',
+
+            ])
+
+            ->keyBy('id');
+
+
+
+        /*
+
+        |--------------------------------------------------------------------------
+
+        | Return
+
+        |--------------------------------------------------------------------------
+
+        */
+
+
+
+        return view(
 
             'employee',
 
-            'period',
+            compact(
 
-            'periodLabel',
+                'employee',
 
-            'from',
+                'period',
 
-            'to',
+                'periodLabel',
 
-            'search',
+                'from',
 
-            'totalAssignedLeads',
+                'to',
 
-            'totalCalls',
+                'search',
 
-            'connectedCalls',
+                'totalAssignedLeads',
 
-            'withoutDisposition',
+                'totalCalls',
 
-            'demoSent',
+                'connectedCalls',
 
-            'totalFollowUps',
+                'withoutDisposition',
 
-            'pendingFollowUps',
+                'demoSent',
 
-            'completedFollowUps',
+                'totalFollowUps',
 
-            'overdueFollowUps',
+                'pendingFollowUps',
 
-            'dispositions',
+                'completedFollowUps',
 
-            'callLogs',
+                'overdueFollowUps',
 
-            'callLeads'
+                'dispositions',
 
-        )
+                'callLogs',
 
-    );
+                'callLeads'
 
-}
+            )
+
+        );
+
+    }
 
 
-private function resetExpiredNotAnsweredLeads(int $companyId): int
-{
-    $now = now();
-    $cutoff = $now->copy()->subHours(48);
+    private function resetExpiredNotAnsweredLeads(int $companyId): int
+    {
+        $now = now();
+        $cutoff = $now->copy()->subHours(48);
 
-    $latestHistoryCreatedAt = CallHistory::query()
-        ->selectRaw('MAX(call_histories.created_at)')
-        ->whereColumn('call_histories.lead_id', 'leads.id');
+        $latestHistoryCreatedAt = CallHistory::query()
+            ->selectRaw('MAX(call_histories.created_at)')
+            ->whereColumn('call_histories.lead_id', 'leads.id');
 
-    return Lead::query()
-        ->where('leads.company_id', $companyId)
-        ->where('leads.call_status', 'not_answered')
-        ->has('callHistories', '=', 1)
-        ->where($latestHistoryCreatedAt, '<=', $cutoff)
-        ->update([
-            'assigned_to' => null,
-            'call_status' => 'pending',
-            'updated_at' => $now,
-        ]);
-}
+        return Lead::query()
+            ->where('leads.company_id', $companyId)
+            ->where('leads.call_status', 'not_answered')
+            ->has('callHistories', '=', 1)
+            ->where($latestHistoryCreatedAt, '<=', $cutoff)
+            ->update([
+                'assigned_to' => null,
+                'call_status' => 'pending',
+                'updated_at' => $now,
+            ]);
+    }
 
 }
