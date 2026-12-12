@@ -9,6 +9,7 @@ use App\Models\LeadAssignment;
 use App\Models\LeadSource;
 use App\Models\LeadStatus;
 use App\Models\User;
+use App\Support\DistributionValue;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -371,6 +372,7 @@ class SimpleLeadController extends Controller
             defaultStatusId: (int) $statusId,
             defaultCategoryId: (int) $validated['category_id'],
             duplicateAction: 'skip',
+            preserveNotInterestedStatus: true,
         );
 
         Excel::import(
@@ -452,11 +454,19 @@ class SimpleLeadController extends Controller
                 foreach ($leads as $lead) {
                     $previousUserId = $lead->assigned_to;
 
-                    $lead->update([
-                        'assigned_to' =>
-                            $validated['assigned_to'],
-                        'call_status' => 'pending',
-                    ]);
+                    $callStatus = str_replace(
+                        [' ', '-'],
+                        '_',
+                        DistributionValue::text($lead->call_status)
+                    );
+
+                    $lead->assigned_to = $validated['assigned_to'];
+
+                    if ($callStatus !== 'not_interested') {
+                        $lead->call_status = 'pending';
+                    }
+
+                    $lead->save();
 
                     LeadAssignment::create([
                         'company_id' => $companyId,
@@ -479,7 +489,7 @@ class SimpleLeadController extends Controller
 
         return back()->with(
             'success',
-            "{$count} leads assigned. Call status pending kar diya gaya."
+            "{$count} leads assigned."
         );
     }
 

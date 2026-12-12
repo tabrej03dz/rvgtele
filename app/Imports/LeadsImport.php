@@ -72,6 +72,8 @@ class LeadsImport implements
 
         // Kept for callers using the existing constructor signature.
         string $duplicateAction = 'update',
+
+        private readonly bool $preserveNotInterestedStatus = false,
     ) {
     }
 
@@ -416,15 +418,15 @@ class LeadsImport implements
         */
 
         if ($existingLead) {
-            $oldAssignedTo =
-                $existingLead->assigned_to;
-
             DB::transaction(
-                function () use (
-                    $existingLead,
-                    $data,
-                    $oldAssignedTo
-                ) {
+                function () use ($existingLead, $data) {
+                    if ($this->preserveNotInterestedStatus) {
+                        $existingLead = Lead::query()
+                            ->lockForUpdate()
+                            ->findOrFail($existingLead->id);
+                    }
+
+                    $oldAssignedTo = $existingLead->assigned_to;
                     /*
                     |--------------------------------------------------------------------------
                     | Fill + Save
@@ -450,7 +452,15 @@ class LeadsImport implements
                     $existingLead->category_id =
                         $data['category_id'];
 
-                    $existingLead->call_status = 'pending';
+                    $callStatus = str_replace(
+                        [' ', '-'],
+                        '_',
+                        DistributionValue::text($existingLead->call_status)
+                    );
+
+                    if (!$this->preserveNotInterestedStatus || $callStatus !== 'not_interested') {
+                        $existingLead->call_status = 'pending';
+                    }
 
                     $existingLead->save();
 
