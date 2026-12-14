@@ -23,6 +23,7 @@
         'search',
         'category_id',
         'call_status',
+        'sale_status',
         'state',
         'city',
     ]);
@@ -899,7 +900,12 @@
                         All Statuses
                     </option>
 
+                    <option value="marked_as_sale" @selected(request('call_status') === 'marked_as_sale')>
+                        Marked as Sale
+                    </option>
+
                     @foreach($statuses as $status)
+                        @continue($status === 'marked_as_sale')
                         <option
                             value="{{ $status }}"
                             @selected(
