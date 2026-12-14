@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Maatwebsite\Excel\Facades\Excel;
+use Illuminate\Validation\ValidationException;
 
 class SimpleLeadController extends Controller
 {
@@ -545,4 +546,159 @@ class SimpleLeadController extends Controller
             "{$count} leads Recycle Bin mein move kar di gayi."
         );
     }
+
+    public function markSaleByCsv(Request $request)
+    {
+        // Existing Simple Leads guard checks the admin role and company workspace.
+        $companyId = $this->companyId($request);
+
+        $validated = $request->validate([
+            'sale_csv' => ['required', 'file', 'mimes:csv,txt', 'extensions:csv', 'max:2048'],
+            'sale_csv_action' => ['required', 'in:preview,mark'],
+        ]);
+
+        $shouldMark = $validated['sale_csv_action'] === 'mark';
+        $file = $validated['sale_csv'];
+        $stream = fopen($file->getPathname(), 'rb');
+
+        if ($stream === false) {
+            throw ValidationException::withMessages([
+                'sale_csv' => 'CSV file read nahi ho paayi.',
+            ]);
+        }
+
+        $numbers = [];
+        $invalidRows = 0;
+
+        try {
+            // Excel may add a UTF-8 BOM before the first CSV header.
+            if (fread($stream, 3) !== "\xEF\xBB\xBF") {
+                rewind($stream);
+            }
+
+            $headers = fgetcsv($stream, 0, ',', '"', '') ?: [];
+            $headers = array_map(
+                static fn ($header) => strtolower(trim((string) $header)),
+                $headers
+            );
+
+            $mobileColumn = array_search('mobile', $headers, true);
+
+            if ($mobileColumn === false) {
+                throw ValidationException::withMessages([
+                    'sale_csv' => 'CSV ki first row mein mobile naam ka column chahiye.',
+                ]);
+            }
+
+            while (($row = fgetcsv($stream, 0, ',', '"', '')) !== false) {
+                if ($row === [null]) {
+                    continue;
+                }
+
+                $raw = trim((string) ($row[$mobileColumn] ?? ''));
+                $number = preg_match('/^\+?[0-9(). \t-]+$/D', $raw)
+                    ? DistributionValue::phone($raw)
+                    : null;
+
+                if ($number === null) {
+                    $invalidRows++;
+                    continue;
+                }
+
+                $numbers[$number] = true;
+            }
+
+            if (!feof($stream)) {
+                throw ValidationException::withMessages([
+                    'sale_csv' => 'CSV poori read nahi ho paayi. File dobara upload karein.',
+                ]);
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        if ($numbers === []) {
+            throw ValidationException::withMessages([
+                'sale_csv' => 'CSV mein koi valid Indian mobile number nahi mila.',
+            ]);
+        }
+
+        // Follow the same status priority as the existing Mark as Sale button.
+        $saleStatus = LeadStatus::query()
+            ->where('is_converted', true)
+            ->where('is_active', true)
+            ->where(function ($query) use ($companyId) {
+                $query->where('company_id', $companyId)->orWhereNull('company_id');
+            })
+            ->orderByRaw('CASE WHEN company_id = ? THEN 0 ELSE 1 END', [$companyId])
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->first();
+
+        if (!$saleStatus) {
+            throw ValidationException::withMessages([
+                'sale_csv' => 'Pehle company ke Lead Statuses mein ek active Converted status enable karein.',
+            ]);
+        }
+
+        $eligibleLeads = Lead::query()
+            ->where('company_id', $companyId)
+            ->whereNotNull('mobile')
+            ->whereDoesntHave('status', static function ($query) {
+                $query->where('is_converted', true);
+            });
+
+        $matchesCsv = static function (Lead $lead) use ($numbers): bool {
+            $number = DistributionValue::phone($lead->mobile);
+
+            return $number !== null && isset($numbers[$number]);
+        };
+
+        $process = static function () use ($eligibleLeads, $matchesCsv, $shouldMark, $saleStatus): int {
+            $count = 0;
+
+            (clone $eligibleLeads)
+                ->select(['id', 'mobile'])
+                ->chunkById(500, function ($leads) use (
+                    $eligibleLeads, $matchesCsv, $shouldMark, $saleStatus, &$count
+                ) {
+                    $ids = $leads->filter($matchesCsv)->modelKeys();
+
+                    if (!$shouldMark || $ids === []) {
+                        $count += count($ids);
+                        return;
+                    }
+
+                    $lockedLeads = (clone $eligibleLeads)
+                        ->whereKey($ids)
+                        ->orderBy('id')
+                        ->lockForUpdate()
+                        ->get();
+
+                    foreach ($lockedLeads as $lead) {
+                        if ($matchesCsv($lead) && $lead->update([
+                            'lead_status_id' => $saleStatus->id,
+                        ])) {
+                            $count++;
+                        }
+                    }
+                });
+
+            return $count;
+        };
+
+        $count = $shouldMark ? DB::transaction($process, 3) : $process();
+
+        $message = $shouldMark
+            ? "{$count} normal leads sale mark hui."
+            : "Preview mein {$count} normal leads sale mark karne ke liye eligible mili.";
+
+        $uniqueCount = count($numbers);
+
+        return back()->with(
+            'success',
+            "{$message} CSV mein {$uniqueCount} unique valid numbers aur {$invalidRows} invalid rows."
+        );
+    }
+
 }

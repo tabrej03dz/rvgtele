@@ -614,6 +614,49 @@
         </details>
     @endif
 
+
+    @can('leads.update')
+    <section class="sl-card">
+        <div class="sl-card-title">
+            <h2>Mark as Sale by CSV</h2>
+            <p class="sl-sub">Upload a CSV with a mobile column. Max 2 MB.</p>
+        </div>
+
+        <form method="POST"
+              action="{{ route('simple-leads.mark-sale-by-csv') }}"
+              enctype="multipart/form-data">
+            @csrf
+
+            <div class="sl-upload">
+                <div>
+                    <label for="sale_csv" class="sl-label">CSV File</label>
+                    <input id="sale_csv"
+                           name="sale_csv"
+                           type="file"
+                           class="sl-file"
+                           accept=".csv,text/csv"
+                           required>
+                </div>
+
+                <button type="submit"
+                        name="sale_csv_action"
+                        value="preview"
+                        class="sl-btn">
+                    Preview Matches
+                </button>
+
+                <button type="submit"
+                        name="sale_csv_action"
+                        value="mark"
+                        class="sl-btn sl-primary"
+                        onclick="return confirm('Mark all eligible matching normal leads as sale?')">
+                    Mark Matching Leads as Sale
+                </button>
+            </div>
+        </form>
+    </section>
+@endcan
+
     <!-- UPLOAD -->
 
     @can('leads.import')
@@ -691,6 +734,9 @@
             </form>
         </section>
     @endcan
+
+
+
 
     <!-- LEAD LIST -->
 

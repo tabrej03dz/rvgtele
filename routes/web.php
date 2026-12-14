@@ -320,6 +320,13 @@ Route::prefix('renewal-web-reminders')
             ->middleware('permission:leads.import')
             ->name('simple-leads.upload');
 
+
+            Route::post(
+    '/calling-crm/simple-leads/mark-sale-by-csv',
+        [SimpleLeadController::class, 'markSaleByCsv']
+    )
+        ->name('simple-leads.mark-sale-by-csv');
+
         Route::post(
             '/calling-crm/simple-leads/assign',
             [SimpleLeadController::class, 'assign']
