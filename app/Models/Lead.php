@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\Builder;
 
 class Lead extends Model
 {
@@ -86,6 +87,13 @@ class Lead extends Model
             'lead_status_id'
         );
     }
+
+    public function scopeWithoutSale(Builder $query): Builder
+{
+    return $query->whereDoesntHave('status', function (Builder $statusQuery) {
+        $statusQuery->where('is_converted', true);
+    });
+}
 
     public function team()
     {

@@ -80,38 +80,23 @@ class GetMoreLeadsController extends Controller
     //         );
     // }
 
-private function availableLeads(int $companyId)
-{
-    return Lead::query()
-
-        // Only logged-in user's company
-        ->where('leads.company_id', $companyId)
-
-        // Only unassigned leads
-        ->whereNull('leads.assigned_to')
-
-        // Exclude deleted leads
-        ->whereNull('leads.deleted_at')
-
-        // Only pending leads
-        ->whereRaw(
-            "LOWER(TRIM(COALESCE(leads.call_status, ''))) = ?",
-            ['pending']
-        )
-
-        // Do not assign Do Not Call leads
-        ->where(function ($query) {
-
-            $query->where('leads.do_not_call', false)
-                ->orWhereNull('leads.do_not_call');
-
-        })
-
-        // Mobile number is required
-        ->whereRaw(
-            "TRIM(COALESCE(leads.mobile, '')) <> ''"
-        );
-}
+    private function availableLeads(int $companyId)
+    {
+        return Lead::query()
+            ->withoutSale()
+            ->where('leads.company_id', $companyId)
+            ->whereNull('leads.assigned_to')
+            ->whereNull('leads.deleted_at')
+            ->whereRaw(
+                "LOWER(TRIM(COALESCE(leads.call_status, ''))) = ?",
+                ['pending']
+            )
+            ->where(function ($query) {
+                $query->where('leads.do_not_call', false)
+                    ->orWhereNull('leads.do_not_call');
+            })
+            ->whereRaw("TRIM(COALESCE(leads.mobile, '')) <> ''");
+    }
     /*
     |--------------------------------------------------------------------------
     | GET STATES
@@ -1752,7 +1737,8 @@ public function store(Request $request)
         |
         */
 
-        DB::table('leads')
+        Lead::query()
+            ->withoutSale()
             ->where('company_id', $companyId)
             ->where('assigned_to', $userId)
             ->whereNull('deleted_at')
@@ -1833,25 +1819,8 @@ public function store(Request $request)
         |--------------------------------------------------------------------------
         */
 
-        $assignQuery = DB::table('leads')
-            ->where('company_id', $companyId)
-            ->whereIn(
-                'id',
-                $selected->pluck('id')->all()
-            )
-            ->whereNull('assigned_to')
-            ->whereNull('deleted_at')
-            ->whereRaw(
-                $pendingStatus,
-                ['pending']
-            )
-            ->where(function ($query) {
-                $query->where('do_not_call', false)
-                    ->orWhereNull('do_not_call');
-            })
-            ->whereRaw(
-                "TRIM(COALESCE(mobile, '')) <> ''"
-            );
+        $assignQuery = $this->availableLeads($companyId)
+            ->whereIn('leads.id', $selected->pluck('id')->all());
 
         /*
         |--------------------------------------------------------------------------
