@@ -3138,9 +3138,10 @@ public function index(Request $request): View
             ]);
         }
 
-        if ((int) $lead->lead_status_id !== (int) $saleStatus->id) {
-            $lead->update(['lead_status_id' => $saleStatus->id]);
-        }
+        $lead->update([
+            'lead_status_id' => $saleStatus->id,
+            'call_status' => 'marked_as_sale',
+        ]);
 
         return [
             'lead_id' => (int) $lead->id,
@@ -3215,9 +3216,15 @@ public function index(Request $request): View
                 ]);
             }
 
-            $lead->update([
+            $changes = [
                 'lead_status_id' => $normalStatus->id,
-            ]);
+            ];
+
+            if ($lead->call_status === 'marked_as_sale') {
+                $changes['call_status'] = 'pending';
+            }
+
+            $lead->update($changes);
         }, 3);
 
         return back()->with('calling_crm_sale_success', 'Sale mark removed.');

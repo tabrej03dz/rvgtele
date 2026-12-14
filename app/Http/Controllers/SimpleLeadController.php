@@ -688,6 +688,7 @@ class SimpleLeadController extends Controller
                     foreach ($lockedLeads as $lead) {
                         if ($matchesCsv($lead) && $lead->update([
                             'lead_status_id' => $saleStatus->id,
+                            'call_status' => 'marked_as_sale',
                         ])) {
                             $count++;
                         }

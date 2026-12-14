@@ -12,6 +12,40 @@ class Lead extends Model
 
     protected $guarded = [];
 
+
+    public const SALE_CALL_STATUS = 'marked_as_sale';
+
+    public function markSaleWithCallStatus(int $saleStatusId): bool
+    {
+        $changes = [
+            'lead_status_id' => $saleStatusId,
+            'call_status' => self::SALE_CALL_STATUS,
+        ];
+
+        if ($this->call_status !== self::SALE_CALL_STATUS) {
+            $customData = $this->custom_data ?? [];
+            $customData['call_status_before_sale'] = $this->call_status;
+            $changes['custom_data'] = $customData;
+        }
+
+        return $this->update($changes);
+    }
+
+    public function unmarkSaleWithCallStatus(int $normalStatusId): bool
+    {
+        $changes = ['lead_status_id' => $normalStatusId];
+
+        if ($this->call_status === self::SALE_CALL_STATUS) {
+            $customData = $this->custom_data ?? [];
+            $changes['call_status'] = $customData['call_status_before_sale'] ?? 'pending';
+
+            unset($customData['call_status_before_sale']);
+            $changes['custom_data'] = $customData;
+        }
+
+        return $this->update($changes);
+    }
+
     protected function casts(): array
     {
         return [
