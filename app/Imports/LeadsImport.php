@@ -70,10 +70,11 @@ class LeadsImport implements
 
         private readonly ?int $defaultPipelineStageId = null,
 
-        // Kept for callers using the existing constructor signature.
-        string $duplicateAction = 'update',
+        private readonly string $duplicateAction = 'update',
 
         private readonly bool $preserveNotInterestedStatus = false,
+
+        private readonly bool $updateContactDetailsOnly = false,
     ) {
     }
 
@@ -140,9 +141,8 @@ class LeadsImport implements
         |--------------------------------------------------------------------------
         */
 
-        $mobile = $this->cleanPhone(
-            $this->field($row, 'mobile')
-        );
+        $rawMobile = $this->clean($this->field($row, 'mobile'));
+        $mobile = $this->cleanPhone($rawMobile);
 
         if (!$name) {
             throw new \RuntimeException(
@@ -162,16 +162,31 @@ class LeadsImport implements
         |--------------------------------------------------------------------------
         */
 
+        $mobileVariants = [$mobile];
+
+        if ($this->updateContactDetailsOnly) {
+            $localMobile = substr($mobile, 2);
+            $mobileVariants = [
+                $mobile,
+                $localMobile,
+                '+' . $mobile,
+                '00' . $mobile,
+                '0' . $localMobile,
+                $rawMobile,
+            ];
+        }
+
         $existingLead = Lead::query()
-            ->where(
-                'company_id',
-                $this->companyId
-            )
-            ->where(
-                'mobile',
-                $mobile
-            )
+            ->where('company_id', $this->companyId)
+            ->whereIn('mobile', $mobileVariants)
+            ->orderBy('id')
             ->first();
+
+        if ($existingLead && $this->duplicateAction === 'skip') {
+            $this->duplicates++;
+
+            return;
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -418,6 +433,44 @@ class LeadsImport implements
         */
 
         if ($existingLead) {
+            if ($this->updateContactDetailsOnly) {
+                $details = array_intersect_key($data, array_flip([
+                    'name',
+                    'alternate_mobile',
+                    'whatsapp_number',
+                    'email',
+                    'company_name',
+                    'preferred_language',
+                    'address',
+                    'city',
+                    'district',
+                    'state',
+                    'pincode',
+                ]));
+
+                $details = array_filter(
+                    $details,
+                    static fn ($value) => $value !== null && $value !== ''
+                );
+
+                DB::transaction(function () use ($existingLead, $details, $mobile) {
+                    $lead = Lead::query()
+                        ->where('company_id', $this->companyId)
+                        ->lockForUpdate()
+                        ->findOrFail($existingLead->getKey());
+
+                    if ($this->cleanPhone($lead->mobile) !== $mobile) {
+                        throw new \RuntimeException('Lead mobile changed during import. Retry this row.');
+                    }
+
+                    $lead->update($details);
+                }, 3);
+
+                $this->updated++;
+
+                return;
+            }
+
             DB::transaction(
                 function () use ($existingLead, $data) {
                     if ($this->preserveNotInterestedStatus) {

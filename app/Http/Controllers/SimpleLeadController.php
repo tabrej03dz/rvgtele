@@ -327,6 +327,7 @@ class SimpleLeadController extends Controller
                 'mimes:csv,txt,xlsx,xls',
                 'max:10240',
             ],
+            'duplicate_action' => ['sometimes', 'required', Rule::in(['skip', 'update'])],
             'category_id' => [
                 'required',
                 'integer',
@@ -372,8 +373,9 @@ class SimpleLeadController extends Controller
             defaultSourceId: (int) $sourceId,
             defaultStatusId: (int) $statusId,
             defaultCategoryId: (int) $validated['category_id'],
-            duplicateAction: 'skip',
+            duplicateAction: $validated['duplicate_action'] ?? 'skip',
             preserveNotInterestedStatus: true,
+            updateContactDetailsOnly: true,
         );
 
         Excel::import(
@@ -393,7 +395,7 @@ class SimpleLeadController extends Controller
             ->route('simple-leads.index')
             ->with(
                 'success',
-                "Uploaded: {$result['imported']}, Duplicate skipped: {$result['duplicates']}, Failed: {$result['failed']}."
+                "Uploaded: {$result['imported']}, Updated: {$result['updated']}, Duplicate skipped: {$result['duplicates']}, Failed: {$result['failed']}."
             )
             ->with(
                 'import_errors',

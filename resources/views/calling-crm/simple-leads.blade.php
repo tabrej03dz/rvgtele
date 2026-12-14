@@ -172,6 +172,10 @@
     padding: 20px;
 }
 
+.sl-upload-with-duplicates {
+    grid-template-columns: 2fr 1fr 1fr auto;
+}
+
 .sl-label {
     display: block;
     margin-bottom: 6px;
@@ -675,7 +679,7 @@
             >
                 @csrf
 
-                <div class="sl-upload">
+                <div class="sl-upload sl-upload-with-duplicates">
                     <div>
                         <label class="sl-label">
                             Choose File
@@ -718,6 +722,24 @@
                         </select>
                     </div>
 
+                    <div>
+                        <label for="duplicate_action" class="sl-label">
+                            Existing mobile numbers
+                        </label>
+
+                        <select id="duplicate_action"
+                                name="duplicate_action"
+                                class="sl-input"
+                                required>
+                            <option value="skip" @selected(old('duplicate_action', 'skip') === 'skip')>
+                                Skip existing numbers
+                            </option>
+                            <option value="update" @selected(old('duplicate_action') === 'update')>
+                                Update contact details
+                            </option>
+                        </select>
+                    </div>
+
                     <button
                         type="submit"
                         class="sl-btn sl-primary"
@@ -729,7 +751,6 @@
                 <p class="sl-hint">
                     Required: Name, Mobile.
                     Optional: Email, Company, State, City.
-                    Duplicate numbers are skipped.
                 </p>
             </form>
         </section>
