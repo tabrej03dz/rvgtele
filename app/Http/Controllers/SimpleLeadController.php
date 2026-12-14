@@ -58,6 +58,7 @@ class SimpleLeadController extends Controller
             'call_status' => [
                 'nullable', 'string', 'max:255'
             ],
+            'sale_status' => ['nullable', 'string', Rule::in(['marked'])],
             'state' => [
                 'nullable', 'string', 'max:255'
             ],
@@ -139,6 +140,12 @@ class SimpleLeadController extends Controller
             );
         }
 
+        if (($filters['sale_status'] ?? null) === 'marked') {
+            $query->whereHas('status', function ($statusQuery) {
+                $statusQuery->where('is_converted', true);
+            });
+        }
+
         /*
          |-----------------------------------------
          | STATE FILTER
@@ -197,6 +204,7 @@ class SimpleLeadController extends Controller
                         'category_id',
                         'employee',
                         'call_status',
+                        'sale_status',
                         'state',
                         'city',
                     ]),

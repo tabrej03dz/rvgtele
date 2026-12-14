@@ -14,6 +14,7 @@
         'category_id',
         'employee',
         'call_status',
+        'sale_status',
         'state',
         'city',
     ];
@@ -910,6 +911,22 @@
                             ) }}
                         </option>
                     @endforeach
+                </select>
+            </div>
+
+            <div>
+                <label for="sl-sale-status" class="sl-label">
+                    Sale Status
+                </label>
+
+                <select id="sl-sale-status" name="sale_status" class="sl-input">
+                    <option value="" @selected(!request('sale_status'))>
+                        All Sale Statuses
+                    </option>
+
+                    <option value="marked" @selected(request('sale_status') === 'marked')>
+                        Marked as Sale
+                    </option>
                 </select>
             </div>
 
