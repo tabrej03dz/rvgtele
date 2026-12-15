@@ -184,10 +184,7 @@ class CallingCrmController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        if (!$isSuperAdmin) {
-
-            $baseQuery->whereIn('call_histories.user_id', $visibleUserIds);
-        }
+        $this->scopeCallHistory($baseQuery, $user, $visibleUserIds);
 
         /*
         |--------------------------------------------------------------------------
@@ -577,13 +574,11 @@ class CallingCrmController extends Controller
 
         $query->with([
 
-            'lead' => function ($leadQuery) use ($visibleUserIds) {
+            'lead' => function ($leadQuery) use ($user, $visibleUserIds) {
 
                 $leadQuery->withTrashed()
-                    ->withCount(['callHistories' => function ($calls) use ($visibleUserIds) {
-                        if ($visibleUserIds !== null) {
-                            $calls->whereIn('call_histories.user_id', $visibleUserIds);
-                        }
+                    ->withCount(['callHistories' => function ($calls) use ($user, $visibleUserIds) {
+                        $this->scopeCallHistory($calls, $user, $visibleUserIds);
                     }])
                     ->with([
                         'leadCategory:id,name',
@@ -611,12 +606,11 @@ class CallingCrmController extends Controller
         $latestHistory = CallHistory::query()
             ->from('call_histories as latest_history')
             ->whereColumn('latest_history.lead_id', 'call_histories.lead_id')
-            ->when(!$isSuperAdmin, function (Builder $latest) use ($visibleUserIds) {
-                $latest->whereIn('latest_history.user_id', $visibleUserIds);
-            })
             ->orderByRaw('COALESCE(latest_history.call_at, latest_history.created_at) DESC')
             ->orderByDesc('latest_history.id')
             ->limit(1);
+
+        $this->scopeCallHistory($latestHistory, $user, $visibleUserIds, 'latest_history');
 
         $query->select('call_histories.*')->addSelect([
             'latest_follow_up_note' => $this->visibleFollowUps($user)
@@ -747,13 +741,48 @@ class CallingCrmController extends Controller
         return array_values(array_unique(array_merge($ids, $memberIds)));
     }
 
+    private function scopeCallHistory(
+        Builder $query,
+        User $user,
+        ?array $visibleUserIds,
+        string $table = 'call_histories'
+    ): void {
+        if ($visibleUserIds === null) {
+            return;
+        }
+
+        $companyLeads = Lead::withTrashed()
+            ->where('company_id', (int) $user->company_id)
+            ->select('id');
+
+        $query->where(function (Builder $history) use ($table, $companyLeads): void {
+            $history->whereNull($table . '.lead_id')
+                ->orWhereIn($table . '.lead_id', $companyLeads);
+        });
+
+        $teamMemberIds = array_values(array_diff($visibleUserIds, [(int) $user->id]));
+
+        $query->where(function (Builder $history) use ($table, $visibleUserIds, $teamMemberIds, $companyLeads): void {
+            $history->whereIn($table . '.user_id', $visibleUserIds);
+
+            if ($teamMemberIds !== []) {
+                $history->orWhereIn(
+                    $table . '.lead_id',
+                    (clone $companyLeads)->whereNull('deleted_at')->whereIn('assigned_to', $teamMemberIds)
+                );
+            }
+        });
+    }
+
     private function visibleHistory(Request $request): Builder
     {
-        abort_unless($request->user()->can('calling-crm.view'), 403);
+        $user = $request->user();
+        abort_unless($user->can('calling-crm.view'), 403);
+
         $query = CallHistory::query();
-        if (!$request->user()->hasRole('super_admin')) {
-            $query->whereIn('call_histories.user_id', $this->visibleUserIds($request->user()));
-        }
+        $visibleUserIds = $user->hasRole('super_admin') ? null : $this->visibleUserIds($user);
+        $this->scopeCallHistory($query, $user, $visibleUserIds);
+
         return $query;
     }
 

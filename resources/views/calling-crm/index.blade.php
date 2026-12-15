@@ -1482,13 +1482,14 @@
                                 && auth()->user()->is_active
                                 && (int) $lead->company_id === (int) auth()->user()->company_id
                                 && $lead->status?->is_converted;
-                            $canMarkSale = $canShowLeadDetails
+                            $canEditLead = $canShowLeadDetails
                                 && (int) $lead->company_id === (int) auth()->user()->company_id
-                                && !$lead->status?->is_converted
                                 && (
                                     auth()->user()->hasAnyRole(['super_admin', 'admin'])
                                     || in_array((int) $lead->assigned_to, $visibleUserIds ?? [], true)
                                 );
+
+                            $canMarkSale = $canEditLead && !$lead->status?->is_converted;
 
                             $callStatus = (string) $call->call_status;
 
@@ -1517,7 +1518,7 @@
                                 && filled($lead->mobile)
                                 && (int) $lead->company_id === (int) auth()->user()->company_id
                                 && (auth()->user()->hasAnyRole(['super_admin', 'admin'])
-                                    || (int) $lead->assigned_to === (int) auth()->id());
+                                    || in_array((int) $lead->assigned_to, $visibleUserIds ?? [], true));
 
                             $canSetReminder = $lead
                                 && !$lead->trashed()
@@ -1838,7 +1839,7 @@
 
                                             <div class="cr-row-actions cr-lead-detail-actions">
                                                 @can('leads.update')
-                                                    @if((int) $lead->company_id === (int) auth()->user()->company_id)
+                                                    @if($canEditLead)
                                                         <button type="button" class="cr-button" data-lead-edit
                                                             aria-haspopup="dialog" aria-controls="cr-lead-dialog"
                                                             data-lead-update-url="{{ route('calling-crm.leads.update', ['lead' => $lead->id]) }}"
