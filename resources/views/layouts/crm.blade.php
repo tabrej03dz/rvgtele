@@ -424,6 +424,18 @@
             ];
 
             if ($isSuperAdmin) {
+
+
+                if ($user->is_active && !session()->has('impersonator_id')) {
+                    $menuGroups['CRM Settings'][] = [
+                        'System Logs',
+                        'system-logs.index',
+                        'system-logs.*',
+                        [],
+                        'file-text',
+                    ];
+                }
+
                 $menuGroups['Calling CRM'][] = [
                     'Employee Notifications',
                     'employee-notifications.index',

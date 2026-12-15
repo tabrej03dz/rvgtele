@@ -23,6 +23,7 @@ use App\Http\Controllers\PipelineController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\SuperAdminBusinessController;
+use App\Http\Controllers\SystemLogController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\TeamController;
 use Illuminate\Support\Facades\Route;
@@ -429,7 +430,18 @@ Route::prefix('renewal-web-reminders')
 
 });
 
+Route::middleware(['auth', 'role:super_admin'])
+    ->prefix('logs')
+    ->name('system-logs.')
+    ->controller(SystemLogController::class)
+    ->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::get('/{file}/download', 'download')->name('download');
+        Route::post('/{file}/clear', 'clear')->name('clear');
+    });
+
 Route::middleware(['auth', 'verified', 'company.active', 'activitylog'])->group(function () {
+    
     Route::get('/dashboard', [DashboardController::class, 'index'])
         ->middleware('permission:dashboard.view')
         ->name('dashboard');
