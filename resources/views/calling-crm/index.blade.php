@@ -1530,6 +1530,13 @@
                                     )
                                 );
 
+                            $canMarkInterested = $canShowLeadDetails
+                                && auth()->user()->is_active
+                                && (
+                                    $isSuperAdmin
+                                    || in_array((int) $lead->assigned_to, $visibleUserIds ?? [], true)
+                                );
+
                         @endphp
 
                         <tr>
@@ -1875,11 +1882,7 @@
                                                     </form>
                                                 @endif
 
-                                                @if(
-                                                    $canSetReminder
-                                                    && auth()->user()->can('leads.update')
-                                                    && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id)
-                                                )
+                                                @if($canMarkInterested)
                                                     <form method="POST" action="{{ route('calling-crm.hot.update', ['lead' => $lead->id]) }}">
                                                         @csrf
                                                         @method('PATCH')

@@ -774,7 +774,7 @@ class CallingCrmController extends Controller
 
             if (!$user->hasRole('super_admin')) {
                 $query->where('company_id', $user->company_id)
-                    ->where('assigned_to', $user->id);
+                    ->whereIn('assigned_to', $this->visibleUserIds($user));
             }
 
             $item = $query->lockForUpdate()->findOrFail($lead);
