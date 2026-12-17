@@ -464,17 +464,23 @@
                 'CRM Settings' => 'settings-2',
             ];
 
+            $leadWorkTypeByGroup = [
+                'Calling CRM' => 'normal',
+                'Renewal CRM' => 'renewal',
+            ];
+
             // Keep only the links that the user can actually open.
             // Pipe-separated permissions mean ANY of them, not a single permission name.
             $visibleMenuGroups = [];
             foreach ($menuGroups as $groupName => $items) {
+                $requiredWorkType = $leadWorkTypeByGroup[$groupName] ?? null;
+                if ($requiredWorkType !== null && !$user->canWorkOnLeads($requiredWorkType)) {
+                    continue;
+                }
+
                 foreach ($items as $item) {
                     [$label, $routeName, $activePattern, $permissions, $icon] = $item;
-                    if ($routeName === 'renewal-leads.index' && !$user->canWorkOnLeads('renewal')) {
-                        continue;
-                    }
-
-                    if (in_array($routeName, ['leads.index', 'manage.leads.index', 'simple-leads.index'], true)
+                    if (in_array($routeName, ['leads.index', 'manage.leads.index'], true)
                         && !$user->canWorkOnLeads('normal')) {
                         continue;
                     }
