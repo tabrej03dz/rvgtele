@@ -106,6 +106,13 @@ class CallingCrmController extends Controller
             );
         }
 
+        if ($request->routeIs('calling-crm.index') && $request->boolean('sales_only')) {
+            return redirect()->route('calling-crm.sales', $request->only([
+                'search', 'category', 'user_id', 'per_page',
+            ]));
+        }
+
+        $showSalesCard = !$withoutLead && $user->canWorkOnLeads('normal');
         $search = trim($filters['search'] ?? '');
 
         $categoryId = $withoutLead ? null : ($filters['category'] ?? null);
@@ -262,7 +269,14 @@ class CallingCrmController extends Controller
 
         $tomorrow = $today->addDay();
 
-        $todayQuery = clone $baseQuery;
+        $historyQuery = clone $baseQuery;
+        if (!$withoutLead) {
+            $historyQuery->whereDoesntHave('lead', fn (Builder $lead) => $lead
+                ->withTrashed()
+                ->whereHas('status', fn (Builder $status) => $status->where('is_converted', true)));
+        }
+
+        $todayQuery = clone $historyQuery;
 
         $this->withinCallDates(
             $todayQuery,
@@ -275,23 +289,22 @@ class CallingCrmController extends Controller
         );
 
         $overallCounts = $this->countCallsByStatus(
-            clone $baseQuery
+            clone $historyQuery
         );
 
         $todayOverview = $this->overview($todayCounts);
 
         $overallOverview = $this->overview($overallCounts);
         $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
-        $overallOverview['missed'] = $this->missedCalls(clone $baseQuery)->count();
+        $overallOverview['missed'] = $this->missedCalls(clone $historyQuery)->count();
 
-        $salesQuery = (clone $baseQuery)->whereHas('lead.status', function (Builder $status) {
-            $status->where('is_converted', true);
-        });
-
-        if (!$withoutLead) {
-            $overallOverview['sales'] = (clone $salesQuery)
-                ->distinct()
-                ->count('call_histories.lead_id');
+        if ($showSalesCard) {
+            $overallOverview['sales'] = $this->saleLeadsQuery(
+                $user,
+                $visibleUserIds,
+                $selectedUserId,
+                $categoryId !== null ? (int) $categoryId : null
+            )->count();
         }
 
         /*
@@ -321,9 +334,7 @@ class CallingCrmController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $query = !$withoutLead && !empty($filters['sales_only'])
-            ? clone $salesQuery
-            : clone $baseQuery;
+        $query = clone $historyQuery;
 
         if (!$withoutLead && !empty($filters['hot_only'])) {
             $query->whereHas('lead', fn (Builder $lead) => $lead->where('temperature', 'hot'));
@@ -652,6 +663,7 @@ class CallingCrmController extends Controller
 
             'title' => $withoutLead ? 'Calls Without Lead' : 'Calling Leads',
             'reportRoute' => $reportRoute,
+            'showSalesCard' => $showSalesCard,
             'canDeleteHistory' => $isSuperAdmin && $user->is_active,
 
             'histories' => $histories,
@@ -700,6 +712,103 @@ class CallingCrmController extends Controller
             'inactiveCallers' => $inactiveCallers,
 
         ]);
+    }
+
+    public function sales(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user->can('calling-crm.view') && $user->canWorkOnLeads('normal'), 403);
+
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:255'],
+            'category' => ['nullable', 'integer', 'min:1'],
+            'user_id' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
+        ]);
+
+        $visibleUserIds = $user->hasRole('super_admin') ? null : $this->visibleUserIds($user);
+        $canFilterEmployees = $visibleUserIds === null || count($visibleUserIds) > 1;
+        $selectedUserId = isset($filters['user_id']) ? (int) $filters['user_id'] : null;
+        if ($visibleUserIds !== null && $selectedUserId !== null) {
+            abort_unless(in_array($selectedUserId, $visibleUserIds, true), 403);
+        }
+        if (!$canFilterEmployees) {
+            $selectedUserId = (int) $user->id;
+        }
+
+        $categoryId = isset($filters['category']) ? (int) $filters['category'] : null;
+        $query = $this->saleLeadsQuery($user, $visibleUserIds, $selectedUserId, $categoryId);
+        $search = trim($filters['search'] ?? '');
+        if ($search !== '') {
+            $term = '%' . $search . '%';
+            $query->where(fn (Builder $leads) => $leads
+                ->where('name', 'like', $term)
+                ->orWhere('company_name', 'like', $term)
+                ->orWhere('mobile', 'like', $term)
+                ->orWhere('alternate_mobile', 'like', $term));
+        }
+
+        $categories = Category::query()
+            ->whereIn('id', $this->saleLeadsQuery($user, $visibleUserIds, $selectedUserId, null)
+                ->whereNotNull('category_id')
+                ->select('category_id'))
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $users = $canFilterEmployees
+            ? User::query()
+                ->when($visibleUserIds !== null, fn (Builder $users) => $users->whereIn('id', $visibleUserIds))
+                ->orderBy('name')
+                ->get(['id', 'name'])
+            : collect();
+
+        return view('calling-crm.sales', [
+            'leads' => $query->with(['assignedUser:id,name', 'leadCategory:id,name'])
+                ->orderByDesc('leads.updated_at')
+                ->orderByDesc('leads.id')
+                ->paginate((int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE))
+                ->withQueryString(),
+            'categories' => $categories,
+            'categoryId' => $categoryId,
+            'users' => $users,
+            'canFilterEmployees' => $canFilterEmployees,
+            'selectedUserId' => $selectedUserId,
+            'search' => $search,
+            'canUndoSale' => $visibleUserIds === null && $user->is_active,
+        ]);
+    }
+
+    private function saleLeadsQuery(
+        User $user,
+        ?array $visibleUserIds,
+        ?int $selectedUserId,
+        ?int $categoryId
+    ): Builder {
+        $leads = Lead::query()
+            ->whereHas('status', fn (Builder $status) => $status->where('is_converted', true))
+            ->when($categoryId !== null, fn (Builder $leads) => $leads->where('category_id', $categoryId));
+
+        if ($visibleUserIds === null && $selectedUserId === null) {
+            return $leads;
+        }
+
+        if ($visibleUserIds !== null) {
+            $leads->where('leads.company_id', (int) $user->company_id);
+        }
+
+        $histories = CallHistory::query()->whereNotNull('lead_id')->select('lead_id');
+        $this->scopeCallHistory($histories, $user, $visibleUserIds);
+
+        $assigneeIds = $visibleUserIds;
+        if ($selectedUserId !== null) {
+            $histories->where('call_histories.user_id', $selectedUserId);
+            $assigneeIds = [$selectedUserId];
+        }
+
+        // A converted lead can be assigned before its first call, for example through a CSV sale update.
+        return $leads->where(fn (Builder $scope) => $scope
+            ->whereIn('leads.assigned_to', $assigneeIds)
+            ->orWhereIn('leads.id', $histories));
     }
 
     /*

@@ -373,6 +373,7 @@
                     ['Categories', 'categories.index', 'categories.*', 'categories.view|categories.create', 'folder-tree'],
                     
                     ['Call History', 'calling-crm.index', 'calling-crm.index', 'calling-crm.view', 'history'],
+                    ['Sale Leads', 'calling-crm.sales', 'calling-crm.sales', 'calling-crm.view', 'badge-check'],
 
                     // ['Dialed Call History', 'dialed-call-history.index', 'dialed-call-history.*', 'calling-crm.view', 'phone-outgoing'],
                     ['No Answer — 1 Call', 'calling-crm.no-answer', 'calling-crm.no-answer*', 'leads.assign', 'phone-missed'],

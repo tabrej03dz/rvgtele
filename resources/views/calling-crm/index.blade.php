@@ -818,11 +818,11 @@
             </div>
 
             @php
-                $showSalesCard = !$withoutLead && $section['range'] === 'all';
-                $sectionCards = $showSalesCard ? [...$overviewCards, $salesCard] : $overviewCards;
+                $showSectionSalesCard = $showSalesCard && $section['range'] === 'all';
+                $sectionCards = $showSectionSalesCard ? [...$overviewCards, $salesCard] : $overviewCards;
             @endphp
 
-            <div @class(['cr-cards', 'cr-cards-with-sales' => $showSalesCard])>
+            <div @class(['cr-cards', 'cr-cards-with-sales' => $showSectionSalesCard])>
 
                 @foreach($sectionCards as $card)
 
@@ -836,7 +836,6 @@
                         );
 
                         if ($card['key'] === 'missed') { $params['call_type'] = 'missed'; }
-                        if ($card['key'] === 'sales') { $params['sales_only'] = 1; }
                         if ($card['status'] !== null) {
 
                             $params['status'] = $card['status'];
@@ -844,7 +843,9 @@
 
                     @endphp
 
-                    <a href="{{ route($reportRoute, $params) }}#calling-leads"
+                    <a href="{{ $card['key'] === 'sales'
+                        ? route('calling-crm.sales', $cardFilters)
+                        : route($reportRoute, $params) . '#calling-leads' }}"
                         class="cr-card">
 
                         <div>
@@ -897,9 +898,6 @@
         <form method="GET"
             action="{{ route($reportRoute) }}">
 
-            @if(!$withoutLead && !empty($filters['sales_only']))
-                <input type="hidden" name="sales_only" value="1">
-            @endif
 
             @if(!$withoutLead && !empty($filters['lead_id']))
 
@@ -1477,11 +1475,6 @@
                             $canShowLeadDetails = $lead && !$lead->trashed()
                                 && ($isSuperAdmin || (int) $lead->company_id === (int) auth()->user()->company_id);
 
-                            $canUnmarkSale = $canShowLeadDetails
-                                && $isSuperAdmin
-                                && auth()->user()->is_active
-                                && (int) $lead->company_id === (int) auth()->user()->company_id
-                                && $lead->status?->is_converted;
                             $canEditLead = $canShowLeadDetails
                                 && (int) $lead->company_id === (int) auth()->user()->company_id
                                 && (
@@ -1868,20 +1861,6 @@
                                                     @endif
                                                 @endcan
 
-
-                                                @if($canUnmarkSale)
-                                                    <form method="POST"
-                                                        action="{{ route('calling-crm.leads.sale.undo', ['lead' => $lead->id]) }}"
-                                                        onsubmit="return confirm('Undo sale for this lead?')">
-
-                                                        @csrf
-                                                        @method('PATCH')
-
-                                                        <button type="submit" class="cr-button">
-                                                            Undo Sale
-                                                        </button>
-                                                    </form>
-                                                @endif
 
                                                 @if($canMarkInterested)
                                                     <form method="POST" action="{{ route('calling-crm.hot.update', ['lead' => $lead->id]) }}">
