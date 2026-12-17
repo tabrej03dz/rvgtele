@@ -347,53 +347,11 @@ class RenewalCallHistoryController extends Controller
 
         $perPage = (int) ($filters['per_page'] ?? 50);
 
-        $selectedUserId = $canFilterEmployees
-            ? (
-                isset($filters['user_id'])
-                    ? (int) $filters['user_id']
-                    : null
-            )
-            : (int) $user->id;
+        $selectedUserId = $this->selectedEmployeeId($request, $companyId, $visibleUserIds, $filters);
 
         $reportTimezone = 'Asia/Kolkata';
 
         $storageTimezone = config('app.timezone', 'UTC');
-
-        /*
-        |--------------------------------------------------------------------------
-        | Security Check
-        |--------------------------------------------------------------------------
-        */
-
-        if (
-            $visibleUserIds !== null
-            && isset($filters['user_id'])
-        ) {
-
-            abort_unless(
-                in_array(
-                    (int) $filters['user_id'],
-                    $visibleUserIds,
-                    true
-                ),
-                403
-            );
-        }
-
-        if ($selectedUserId !== null) {
-
-            abort_unless(
-                User::query()
-                    ->where('company_id', $companyId)
-                    ->whereKey($selectedUserId)
-                    ->exists()
-                || (
-                    $user->hasRole('super_admin')
-                    && $selectedUserId === (int) $user->id
-                ),
-                403
-            );
-        }
 
         /*
         |--------------------------------------------------------------------------
@@ -415,6 +373,13 @@ class RenewalCallHistoryController extends Controller
                 200,
                 ['Cache-Control' => 'private, no-store']
             );
+        }
+
+        $showRenewedCard = $user->canWorkOnLeads('renewal');
+        if ($request->boolean('renewed_only')) {
+            return redirect()->route('renewal-call-history.renewed', $request->only([
+                'search', 'user_id', 'renewal_lead_id', 'customer_status', 'package', 'per_page',
+            ]));
         }
 
         $users = collect();
@@ -452,118 +417,20 @@ class RenewalCallHistoryController extends Controller
 
         $tomorrow = $today->addDay();
 
-        $expiryEnd = $today->addDays(30);
-
-        $expiredCutoff = $today->subMonthsNoOverflow(2);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Active / Inactive Customer Filter
-        |--------------------------------------------------------------------------
-        */
-
-        if ($customerStatus !== '') {
-
-            $baseQuery->whereHas(
-                'renewalLead',
-                function (Builder $lead) use ($customerStatus) {
-
-                    if ($customerStatus === 'active') {
-
-                        $lead->where('customer_status', '1');
-
-                    } else {
-
-                        $lead->whereIn(
-                            'customer_status',
-                            ['0', 'inactive']
-                        );
-                    }
-                }
-            );
+        if ($customerStatus !== '' || $packageFilter !== '') {
+            $baseQuery->whereHas('renewalLead', fn (Builder $lead) => $this->applyRenewalLeadFilters(
+                $lead,
+                $customerStatus,
+                $packageFilter,
+                $today
+            ));
         }
 
-        /*
-        |--------------------------------------------------------------------------
-        | Package Expiry Filter
-        |--------------------------------------------------------------------------
-        */
-
-        if ($packageFilter === 'expiring_soon') {
-
-            $baseQuery->whereHas(
-                'renewalLead.packages',
-                function (Builder $packages) use (
-                    $today,
-                    $expiryEnd
-                ) {
-
-                    $packages
-                        ->whereNull('source_removed_at')
-                        ->whereNull('source_package_deleted_at')
-                        ->where('package_status', '1')
-                        ->where(
-                            'start_date',
-                            '<=',
-                            $today->toDateString()
-                        )
-                        ->whereBetween('expiry_date', [
-                            $today->toDateString(),
-                            $expiryEnd->toDateString(),
-                        ]);
-                }
-            );
-        }
-
-        if ($packageFilter === 'expired_two_months') {
-
-            $baseQuery->whereHas(
-                'renewalLead',
-                function (Builder $lead) use ($expiredCutoff) {
-
-                    $lead->whereHas(
-                        'packages',
-                        function (Builder $packages) use ($expiredCutoff) {
-
-                            $packages
-                                ->whereNull('source_removed_at')
-                                ->whereNull('source_package_deleted_at')
-                                ->where(
-                                    'expiry_date',
-                                    '<=',
-                                    $expiredCutoff->toDateString()
-                                );
-                        }
-                    )->whereDoesntHave(
-                        'packages',
-                        function (Builder $packages) use ($expiredCutoff) {
-
-                            $packages
-                                ->whereNull('source_removed_at')
-                                ->whereNull('source_package_deleted_at')
-                                ->where(function (Builder $dates) use ($expiredCutoff) {
-
-                                    $dates->whereNull('expiry_date')
-                                        ->orWhere(
-                                            'expiry_date',
-                                            '>',
-                                            $expiredCutoff->toDateString()
-                                        );
-                                });
-                        }
-                    );
-                }
-            );
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Today And Overall Counts
-        |--------------------------------------------------------------------------
-        */
-
-        $todayQuery = clone $baseQuery;
-
+        $historyQuery = (clone $baseQuery)->whereDoesntHave(
+            'renewalLead',
+            fn (Builder $lead) => $lead->where('is_renewed', true)
+        );
+        $todayQuery = clone $historyQuery;
         $this->withinDates(
             $todayQuery,
             $today->setTimezone($storageTimezone),
@@ -571,20 +438,14 @@ class RenewalCallHistoryController extends Controller
         );
 
         $todayOverview = $this->overview($todayQuery);
+        $overallOverview = $this->overview($historyQuery);
+        if ($showRenewedCard) {
+            $renewedLeads = $this->renewedLeadsQuery($request, $companyId, $visibleUserIds, $selectedUserId);
+            $this->applyRenewalLeadFilters($renewedLeads, $customerStatus, $packageFilter, $today);
+            $overallOverview['renewed'] = $renewedLeads->count();
+        }
 
-        $overallOverview = $this->overview($baseQuery);
-
-        $renewedCalls = (clone $baseQuery)->whereHas(
-            'renewalLead',
-            fn (Builder $lead) => $lead->where('is_renewed', true)
-                ->whereNull('source_archived_at')
-        );
-
-        $overallOverview['renewed'] = (clone $renewedCalls)
-            ->distinct()
-            ->count('renewal_call_histories.renewal_lead_id');
-
-        $statuses = (clone $baseQuery)
+        $statuses = (clone $historyQuery)
             ->whereNotNull('call_status')
             ->distinct()
             ->orderBy('call_status')
@@ -603,11 +464,7 @@ class RenewalCallHistoryController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        // $query = clone $baseQuery;
-
-        $query = !empty($filters['renewed_only'])
-            ? clone $renewedCalls
-            : clone $baseQuery;
+        $query = clone $historyQuery;
 
         if (!empty($filters['no_leads'])) {
             $query->whereNull('renewal_call_histories.renewal_lead_id');
@@ -923,10 +780,184 @@ class RenewalCallHistoryController extends Controller
 
             'overallOverview',
 
-            'cardFilters'
+            'cardFilters',
+
+            'showRenewedCard'
         ));
     }
 
+
+    public function renewed(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user->is_active && $user->can('leads.view') && $user->canWorkOnLeads('renewal'), 403);
+
+        $filters = $request->validate([
+            'search' => 'nullable|string|max:255',
+            'user_id' => 'nullable|integer|min:1',
+            'renewal_lead_id' => 'nullable|integer|min:1',
+            'customer_status' => 'nullable|in:active,inactive',
+            'package' => 'nullable|in:expiring_soon,expired_two_months',
+            'per_page' => 'nullable|integer|min:1|max:500',
+        ]);
+
+        $companyId = $this->companyId($request);
+        $visibleUserIds = $this->visibleUserIds($request);
+        $canFilterEmployees = $visibleUserIds === null || count($visibleUserIds) > 1;
+        $selectedUserId = $this->selectedEmployeeId($request, $companyId, $visibleUserIds, $filters);
+        $customerStatus = $filters['customer_status'] ?? '';
+        $packageFilter = $filters['package'] ?? '';
+        $renewalLeadId = $filters['renewal_lead_id'] ?? null;
+        $search = trim($filters['search'] ?? '');
+
+        $query = $this->renewedLeadsQuery($request, $companyId, $visibleUserIds, $selectedUserId);
+        $this->applyRenewalLeadFilters($query, $customerStatus, $packageFilter, CarbonImmutable::today('Asia/Kolkata'));
+
+        if ($renewalLeadId !== null) {
+            $query->whereKey((int) $renewalLeadId);
+        }
+
+        if ($search !== '') {
+            $term = '%' . $search . '%';
+            $query->where(function (Builder $leads) use ($term, $search): void {
+                $leads->where('name', 'like', $term)
+                    ->orWhere('business_name', 'like', $term)
+                    ->orWhere('phone', 'like', $term)
+                    ->orWhere('phone1', 'like', $term)
+                    ->orWhere('change_number', 'like', $term);
+
+                if (ctype_digit($search) && strlen($search) <= strlen((string) PHP_INT_MAX)) {
+                    $leads->orWhere('renewal_leads.id', (int) $search);
+                }
+            });
+        }
+
+        $users = $canFilterEmployees
+            ? User::query()
+                ->where(function (Builder $users) use ($companyId, $user): void {
+                    $users->where('company_id', $companyId);
+
+                    if ($user->hasRole('super_admin')) {
+                        $users->orWhere('id', $user->id);
+                    }
+                })
+                ->when($visibleUserIds !== null, fn (Builder $users) => $users->whereIn('id', $visibleUserIds))
+                ->orderBy('name')
+                ->get(['id', 'name'])
+            : collect();
+
+        $leads = $query->with('assignedUser:id,name')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->paginate((int) ($filters['per_page'] ?? 50))
+            ->withQueryString();
+
+        $canUndoRenewed = $user->hasRole('super_admin');
+
+        return view('renewal-call-history.renewed', compact(
+            'leads',
+            'users',
+            'canFilterEmployees',
+            'selectedUserId',
+            'search',
+            'customerStatus',
+            'packageFilter',
+            'renewalLeadId',
+            'canUndoRenewed'
+        ));
+    }
+
+    private function selectedEmployeeId(
+        Request $request,
+        int $companyId,
+        ?array $visibleUserIds,
+        array $filters
+    ): ?int {
+        $user = $request->user();
+        $requestedUserId = isset($filters['user_id']) ? (int) $filters['user_id'] : null;
+        if ($visibleUserIds !== null && $requestedUserId !== null) {
+            abort_unless(in_array($requestedUserId, $visibleUserIds, true), 403);
+        }
+
+        $selectedUserId = $visibleUserIds !== null && count($visibleUserIds) === 1
+            ? (int) $user->id
+            : $requestedUserId;
+
+        if ($selectedUserId !== null) {
+            abort_unless(
+                User::query()->where('company_id', $companyId)->whereKey($selectedUserId)->exists()
+                    || ($user->hasRole('super_admin') && $selectedUserId === (int) $user->id),
+                403
+            );
+        }
+
+        return $selectedUserId;
+    }
+
+    private function renewedLeadsQuery(
+        Request $request,
+        int $companyId,
+        ?array $visibleUserIds,
+        ?int $selectedUserId
+    ): Builder {
+        $leads = RenewalLead::query()
+            ->where('company_id', $companyId)
+            ->whereNull('source_archived_at')
+            ->where('is_renewed', true);
+
+        if ($visibleUserIds === null && $selectedUserId === null) {
+            return $leads;
+        }
+
+        $histories = $this->historyQuery($request)
+            ->whereNotNull('renewal_lead_id')
+            ->select('renewal_lead_id');
+        if ($selectedUserId !== null) {
+            $histories->where('renewal_call_histories.user_id', $selectedUserId);
+        }
+        $assigneeIds = $selectedUserId !== null ? [$selectedUserId] : $visibleUserIds;
+
+        return $leads->where(fn (Builder $scope) => $scope
+            ->whereIn('assigned_to', $assigneeIds)
+            ->orWhereIn('renewal_leads.id', $histories));
+    }
+
+    private function applyRenewalLeadFilters(
+        Builder $lead,
+        string $customerStatus,
+        string $packageFilter,
+        CarbonImmutable $today
+    ): Builder {
+        if ($customerStatus === 'active') {
+            $lead->where('customer_status', '1');
+        } elseif ($customerStatus === 'inactive') {
+            $lead->whereIn('customer_status', ['0', 'inactive']);
+        }
+
+        if ($packageFilter === 'expiring_soon') {
+            $lead->whereHas('packages', fn (Builder $packages) => $packages
+                ->whereNull('source_removed_at')
+                ->whereNull('source_package_deleted_at')
+                ->where('package_status', '1')
+                ->where('start_date', '<=', $today->toDateString())
+                ->whereBetween('expiry_date', [$today->toDateString(), $today->addDays(30)->toDateString()]));
+        } elseif ($packageFilter === 'expired_two_months') {
+            $cutoff = $today->subMonthsNoOverflow(2)->toDateString();
+
+            $lead->whereHas('packages', fn (Builder $packages) => $packages
+                ->whereNull('source_removed_at')
+                ->whereNull('source_package_deleted_at')
+                ->where('expiry_date', '<=', $cutoff))
+                ->whereDoesntHave('packages', fn (Builder $packages) => $packages
+                    ->whereNull('source_removed_at')
+                    ->whereNull('source_package_deleted_at')
+                    ->where(fn (Builder $dates) => $dates
+                        ->whereNull('expiry_date')
+                        ->orWhere('expiry_date', '>', $cutoff)));
+        }
+
+        return $lead;
+    }
 
     private function inactiveCallers(
         Builder $historyQuery,

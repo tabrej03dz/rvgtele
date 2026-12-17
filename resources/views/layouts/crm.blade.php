@@ -382,6 +382,7 @@
                     ['Simple Leads', 'simple-leads.index', 'simple-leads.*', 'leads.view', 'users'],
                 ],
                 'Renewal CRM' => [
+                    ['Renewed Leads', 'renewal-call-history.renewed', 'renewal-call-history.renewed', 'leads.view', 'badge-check'],
                     ['Renewal Leads', 'renewal-leads.index', 'renewal-leads.*', 'renewal-leads.view', 'calendar-clock'],
                     [
                         'Renewal Call History',

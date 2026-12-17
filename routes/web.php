@@ -81,6 +81,8 @@ Route::middleware(['auth'])->group(function () {
 
             Route::get('/', 'index')
                 ->name('index');
+        Route::get('/renewed', 'renewed')
+            ->name('renewed');
 
             Route::post('/history/{history}/call-on-mobile', 'callOnMobile')
                 ->whereNumber('history')
