@@ -695,29 +695,32 @@
 
             <div class="flex items-center gap-4">
 
-                <div class="crm-avatar hidden h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white sm:flex">
-                    {{ strtoupper(substr(auth()->user()->name ?? 'U', 0, 2)) }}
-                </div>
+                                @if (session()->has('impersonator_id'))
+                    <span class="text-sm font-medium">{{ $user->name }}</span>
+                @else
+                    <a href="{{ route('account.edit') }}"
+                        class="flex min-w-0 items-center gap-2 rounded-lg p-1 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-500"
+                        aria-label="Profile Settings" title="Profile Settings">
+                        <span class="crm-avatar flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full text-xs font-bold text-white">
+                            @if ($user->profile_photo_path)
+                                <img src="{{ route('account.photo') }}" alt=""
+                                    class="h-full w-full object-cover">
+                            @else
+                                {{ $user->initials() }}
+                            @endif
+                        </span>
 
-                <div class="text-right">
+                        <span class="hidden min-w-0 text-left sm:block">
+                            <span class="block truncate text-sm font-medium">{{ $user->name }}</span>
+                            <span class="block truncate text-xs text-slate-500">
+                                {{ $user->roles->pluck('name')->join(', ') }}
+                            </span>
+                        </span>
 
-                    <div class="text-sm font-medium">
-                        {{ auth()->user()->name }}
-                    </div>
-
-                    <div class="text-xs text-slate-500">
-
-                        {{
-                            auth()
-                                ->user()
-                                ->roles
-                                ->pluck('name')
-                                ->join(', ')
-                        }}
-
-                    </div>
-
-                </div>
+                        <i data-lucide="settings"
+                            class="hidden h-4 w-4 shrink-0 text-slate-500 sm:block" aria-hidden="true"></i>
+                    </a>
+                @endif
 
 
                 {{-- Logout --}}

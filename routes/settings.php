@@ -1,11 +1,22 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AccountSettingsController;
 
 Route::middleware(['auth'])->group(function () {
     Route::redirect('settings', 'settings/profile');
 
     Route::livewire('settings/profile', 'pages::settings.profile')->name('profile.edit');
+
+    Route::prefix('settings/account')
+        ->name('account.')
+        ->controller(AccountSettingsController::class)
+        ->group(function () {
+            Route::get('/', 'edit')->name('edit');
+            Route::patch('/', 'update')->name('update');
+            Route::get('/photo', 'photo')->name('photo');
+            Route::put('/password', 'updatePassword')->name('password.update');
+        });
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {
