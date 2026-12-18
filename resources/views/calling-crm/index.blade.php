@@ -86,17 +86,40 @@
         'icon' => 'badge-check',
     ];
 
-    $overviewSections = [
-        [
+    $overviewSections = [];
+
+    if ($showTodayOverview) {
+        $overviewSections[] = [
             'title' => "Today's Calling Overview",
             'range' => 'today',
+            'subtitle' => $today->format('d M Y, l'),
             'counts' => $todayOverview,
-        ],
-        [
-            'title' => 'Overall Calling Overview',
-            'range' => 'all',
-            'counts' => $overallOverview,
-        ],
+            'show_sales' => false,
+        ];
+    }
+
+    $rangeSubtitle = $dateRanges[$dateRange];
+    if ($dateRange === 'custom') {
+        $rangeSubtitle = \Carbon\CarbonImmutable::parse($filters['date_from'], $reportTimezone)->format('d M Y')
+            . ' – '
+            . \Carbon\CarbonImmutable::parse($filters['date_to'], $reportTimezone)->format('d M Y');
+    } elseif ($dateRange === 'today') {
+        $rangeSubtitle = $today->format('d M Y, l');
+    } elseif ($dateRange === 'yesterday') {
+        $rangeSubtitle = $today->subDay()->format('d M Y, l');
+    }
+
+    $overviewSections[] = [
+        'title' => match ($dateRange) {
+            'all' => 'Overall Calling Overview',
+            'today' => "Today's Calling Overview",
+            'yesterday' => "Yesterday's Calling Overview",
+            default => 'Filtered Calling Overview',
+        },
+        'range' => $dateRange,
+        'subtitle' => $rangeSubtitle,
+        'counts' => $filteredOverview,
+        'show_sales' => $showSalesCard,
     ];
 
     $statusLabel = function ($status) use ($statusLabels) {
@@ -797,28 +820,12 @@
                     {{ $section['title'] }}
                 </h2>
 
-                @if($section['range'] === 'today')
-
-                    <span class="cr-subtitle">
-
-                        {{ $today->format('d M Y, l') }}
-
-                    </span>
-
-                @else
-
-                    <span class="cr-subtitle">
-
-                        All Time
-
-                    </span>
-
-                @endif
+                <span class="cr-subtitle">{{ $section['subtitle'] }}</span>
 
             </div>
 
             @php
-                $showSectionSalesCard = $showSalesCard && $section['range'] === 'all';
+                $showSectionSalesCard = $section['show_sales'];
                 $sectionCards = $showSectionSalesCard ? [...$overviewCards, $salesCard] : $overviewCards;
             @endphp
 
@@ -835,17 +842,35 @@
                             ]
                         );
 
-                        if ($card['key'] === 'missed') { $params['call_type'] = 'missed'; }
-                        if ($card['status'] !== null) {
+                        if ($section['range'] !== 'custom') {
+                            unset($params['date_from'], $params['date_to']);
+                        }
 
+                        if ($card['key'] === 'missed') {
+                            // Do not discard an existing non-missed call type filter.
+                            if (!empty($params['call_type']) && $params['call_type'] !== 'missed') {
+                                $params['status'] = 'missed';
+                            } else {
+                                $params['call_type'] = 'missed';
+                            }
+                        }
+
+                        if ($card['status'] !== null) {
                             $params['status'] = $card['status'];
                         }
 
+                        $cardCount = $section['counts'][$card['key']] ?? 0;
+                        $cardUrl = $card['key'] === 'sales'
+                            ? route('calling-crm.sales', array_merge($params, ['from_call_history' => 1]))
+                            : route($reportRoute, $params) . '#calling-leads';
+
                     @endphp
 
-                    <a href="{{ $card['key'] === 'sales'
-                        ? route('calling-crm.sales', $cardFilters)
-                        : route($reportRoute, $params) . '#calling-leads' }}"
+                    <a @if($cardCount > 0 || in_array($card['key'], ['total', 'sales'], true))
+                            href="{{ $cardUrl }}"
+                        @else
+                            aria-disabled="true"
+                        @endif
                         class="cr-card">
 
                         <div>
@@ -855,12 +880,15 @@
                                 {{ $section['range'] === 'today' ? 'Today' : 'Total' }}
 
                                 {{ $card['label'] }}
+                                @if($card['key'] === 'sales' && $section['range'] !== 'all')
+                                    (by call date)
+                                @endif
 
                             </span>
 
                             <strong class="cr-card-number">
 
-                                {{ number_format($section['counts'][$card['key']] ?? 0) }}
+                                {{ number_format($cardCount) }}
 
                             </strong>
 

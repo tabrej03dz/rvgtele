@@ -6,7 +6,7 @@
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-3">
             <h1 class="text-xl font-bold text-slate-900">Sale Leads</h1>
-            <a href="{{ route('calling-crm.index') }}"
+            <a href="{{ route('calling-crm.index', $fromCallHistory ? $historyFilters : []) }}"
                 class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
                 Back to Call History
             </a>
@@ -30,10 +30,20 @@
             class="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4">
             <input type="hidden" name="per_page" value="{{ $leads->perPage() }}">
 
+            @if ($fromCallHistory)
+                <input type="hidden" name="from_call_history" value="1">
+            @endif
+
+            @foreach (['hot_only', 'lead_id', 'status', 'date_range', 'date_from', 'date_to', 'status_source', 'call_source', 'direction', 'call_type'] as $key)
+                @if (isset($historyFilters[$key]))
+                    <input type="hidden" name="{{ $key }}" value="{{ $historyFilters[$key] }}">
+                @endif
+            @endforeach
+
             <label class="min-w-48 flex-1 text-sm font-medium text-slate-700">
                 Search
                 <input type="search" name="search" maxlength="255" value="{{ $search }}"
-                    placeholder="Name, company or mobile"
+                    placeholder="{{ $fromCallHistory ? 'Name, mobile, employee, lead ID' : 'Name, company or mobile' }}"
                     class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
             </label>
 
@@ -70,6 +80,41 @@
                 Reset
             </a>
         </form>
+
+        @php
+            $dateRangeLabels = [
+                'all' => 'All Time',
+                'today' => 'Today',
+                'yesterday' => 'Yesterday',
+                'last_7_days' => 'Last 7 Days',
+                'last_30_days' => 'Last 30 Days',
+                'custom' => 'Custom Date Range',
+            ];
+            $saleDateRange = $historyFilters['date_range'] ?? 'all';
+            $saleRangeLabel = $saleDateRange === 'custom'
+                ? ($historyFilters['date_from'] ?? '') . ' to ' . ($historyFilters['date_to'] ?? '')
+                : $dateRangeLabels[$saleDateRange];
+        @endphp
+
+        @if ($fromCallHistory || $saleDateRange !== 'all')
+            <p class="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
+                <strong>Call date:</strong> {{ $saleRangeLabel }}
+                @foreach (['status' => 'Call status', 'call_source' => 'Call source', 'direction' => 'Direction', 'call_type' => 'Call type'] as $key => $label)
+                    @if (!empty($historyFilters[$key]) && $historyFilters[$key] !== 'all')
+                        · <strong>{{ $label }}:</strong> {{ ucwords(str_replace('_', ' ', $historyFilters[$key])) }}
+                    @endif
+                @endforeach
+                @if (!empty($historyFilters['hot_only']))
+                    · Interested leads only
+                @endif
+                @if (!empty($historyFilters['lead_id']))
+                    · Lead ID {{ $historyFilters['lead_id'] }}
+                @endif
+                @if ($saleDateRange !== 'all')
+                    <span class="block mt-1">Currently sold leads with matching calls in this date range (not the sale marking date).</span>
+                @endif
+            </p>
+        @endif
 
         <section class="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-label="Sale leads">
             <p class="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700">
