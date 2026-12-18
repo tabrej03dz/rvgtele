@@ -44,54 +44,7 @@ class CallingCrmController extends Controller
 
         $storageTimezone = config('app.timezone', 'UTC');
 
-        $filters = $request->validate([
-            'search' => 'nullable|string|max:255',
-            
-            'hot_only' => 'nullable|boolean',
-            'sales_only' => 'nullable|boolean',
-            'lead_id' => 'nullable|integer|min:1',
-            'category' => 'nullable|integer|min:1',
-            'status' => 'nullable|string|max:255',
-            'user_id' => 'nullable|integer|min:1',
-
-            'date_range' => [
-                'nullable',
-                'in:all,today,yesterday,last_7_days,last_30_days,custom',
-            ],
-
-            'date_from' => [
-                'exclude_unless:date_range,custom',
-                'required',
-                'date_format:Y-m-d',
-            ],
-
-            'date_to' => [
-                'exclude_unless:date_range,custom',
-                'required',
-                'date_format:Y-m-d',
-                'after_or_equal:date_from',
-            ],
-
-            'status_source' => 'nullable|in:lead,history',
-
-            'call_source' => 'nullable|in:all,crm,dialed',
-
-            'direction' => 'nullable|in:incoming,outgoing',
-
-            'call_type' => [
-                'nullable',
-                'in:incoming,outgoing,missed,rejected',
-            ],
-
-            'without_lead' => 'nullable|boolean',
-
-            'per_page' => [
-                'nullable',
-                'integer',
-                'min:1',
-                'max:' . self::MAX_PER_PAGE,
-            ],
-        ]);
+        $filters = $request->validate($this->reportFilterRules());
 
         $withoutLead = $request->routeIs('calling-crm.without-lead');
         $reportRoute = $withoutLead ? 'calling-crm.without-lead' : 'calling-crm.index';
@@ -107,9 +60,10 @@ class CallingCrmController extends Controller
         }
 
         if ($request->routeIs('calling-crm.index') && $request->boolean('sales_only')) {
-            return redirect()->route('calling-crm.sales', $request->only([
-                'search', 'category', 'user_id', 'per_page',
-            ]));
+            return redirect()->route('calling-crm.sales', array_merge(
+                $this->reportCardFilters($filters),
+                ['from_call_history' => 1]
+            ));
         }
 
         $showSalesCard = !$withoutLead && $user->canWorkOnLeads('normal');
@@ -259,16 +213,13 @@ class CallingCrmController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | Today / Overall Calling Overview
+        | Call History and Filtered Overview
         |--------------------------------------------------------------------------
         */
 
-        $today = CarbonImmutable::now(
-            $reportTimezone
-        )->startOfDay();
+        $today = CarbonImmutable::now($reportTimezone)->startOfDay();
 
-        $tomorrow = $today->addDay();
-
+        // Sold leads stay out of the normal Call History report.
         $historyQuery = clone $baseQuery;
         if (!$withoutLead) {
             $historyQuery->whereDoesntHave('lead', fn (Builder $lead) => $lead
@@ -276,65 +227,393 @@ class CallingCrmController extends Controller
                 ->whereHas('status', fn (Builder $status) => $status->where('is_converted', true)));
         }
 
-        $todayQuery = clone $historyQuery;
+        // Populate the status dropdown independently of the selected status/date,
+        // so users can always switch filters or recover from an empty result.
+        $statuses = (clone $historyQuery)
+            ->reorder()
+            ->select('call_histories.call_status')
+            ->distinct()
+            ->pluck('call_status')
+            ->map(fn ($status) => $this->normalizeStatus((string) $status))
+            ->push($selectedStatus)
+            ->filter(fn ($status) => $status !== null && $status !== '')
+            ->unique()
+            ->sort()
+            ->values();
 
-        $this->withinCallDates(
-            $todayQuery,
-            $today->setTimezone($storageTimezone),
-            $tomorrow->setTimezone($storageTimezone)
+        // The table, export and cards all start from exactly the same filters.
+        $query = clone $historyQuery;
+        $this->applyReportFilters(
+            $query, $filters, $withoutLead, $today, $reportTimezone, $storageTimezone
         );
 
-        $todayCounts = $this->countCallsByStatus(
-            clone $todayQuery
-        );
+        /*
+        |--------------------------------------------------------------------------
+        | Existing Importable Leads Export
+        |--------------------------------------------------------------------------
+        */
 
-        $overallCounts = $this->countCallsByStatus(
-            clone $historyQuery
-        );
+        if (!$withoutLead && $request->boolean('export_leads')) {
 
-        $todayOverview = $this->overview($todayCounts);
+            $contactsQuery = Lead::query()
+                ->whereIn(
+                    'leads.id',
+                    (clone $query)
+                        ->whereNotNull('lead_id')
+                        ->select('lead_id')
+                );
 
-        $overallOverview = $this->overview($overallCounts);
-        $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
-        $overallOverview['missed'] = $this->missedCalls(clone $historyQuery)->count();
+            if (!$isSuperAdmin) {
+
+                $contactsQuery->where(
+                    'assigned_to',
+                    $user->id
+                );
+            }
+
+            $filename = 'call-history-leads-'
+                . now($reportTimezone)->format('Y-m-d-His')
+                . '.xlsx';
+
+            $download = Excel::download(
+                new CallingCrmLeadsExport($contactsQuery),
+                $filename
+            );
+
+            $download->headers->set(
+                'Cache-Control',
+                'private, no-store'
+            );
+
+            return $download;
+        }
+
+        /*
+        |--------------------------------------------------------------------------
+        | Overview Counts (all matching calls, before pagination)
+        |--------------------------------------------------------------------------
+        */
+
+        $filteredOverview = $this->overview($this->countCallsByStatus(clone $query));
+        $filteredOverview['missed'] = $this->missedCalls(clone $query)->count();
+
+        // Preserve the original two overviews on the initial page only.
+        // When a date range is explicitly selected, show only that range.
+        $showTodayOverview = !$request->filled('date_range');
+        $todayOverview = [];
+        if ($showTodayOverview) {
+            $todayQuery = clone $query;
+            $this->withinCallDates(
+                $todayQuery,
+                $today->setTimezone($storageTimezone),
+                $today->addDay()->setTimezone($storageTimezone)
+            );
+            $todayOverview = $this->overview($this->countCallsByStatus(clone $todayQuery));
+            $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
+        }
 
         if ($showSalesCard) {
-            $overallOverview['sales'] = $this->saleLeadsQuery(
+            $filteredOverview['sales'] = $this->filteredSaleLeadsQuery(
                 $user,
                 $visibleUserIds,
                 $selectedUserId,
-                $categoryId !== null ? (int) $categoryId : null
+                $categoryId !== null ? (int) $categoryId : null,
+                $filters,
+                true,
+                $today,
+                $reportTimezone,
+                $storageTimezone
             )->count();
         }
 
         /*
         |--------------------------------------------------------------------------
-        | Status Dropdown
+        | Load Relations
         |--------------------------------------------------------------------------
         */
 
-        $statuses = $overallCounts
-            ->keys()
-            ->map(
-                fn ($status) => $this->normalizeStatus(
-                    (string) $status
-                )
-            )
-            ->filter(
-                fn ($status) => $status !== null
-                    && $status !== ''
-            )
-            ->unique()
-            ->sort()
-            ->values();
+        if (!$withoutLead) {
+            $rankedCalls = (clone $query)
+                ->reorder()
+                ->select('call_histories.id')
+                ->selectRaw(
+                    'ROW_NUMBER() OVER (
+                        PARTITION BY call_histories.lead_id
+                        ORDER BY COALESCE(call_histories.call_at, call_histories.created_at) DESC,
+                            call_histories.id DESC
+                    ) AS lead_row_number'
+                );
+
+            $query = CallHistory::query()->whereIn(
+                'call_histories.id',
+                DB::query()
+                    ->fromSub($rankedCalls->toBase(), 'ranked_calls')
+                    ->select('ranked_calls.id')
+                    ->where('ranked_calls.lead_row_number', 1)
+            );
+        }
+
+        $query->with([
+
+            'lead' => function ($leadQuery) use ($user, $visibleUserIds) {
+
+                $leadQuery->withTrashed()
+                    ->withCount(['callHistories' => function ($calls) use ($user, $visibleUserIds) {
+                        $this->scopeCallHistory($calls, $user, $visibleUserIds);
+                    }])
+                    ->with([
+                        'leadCategory:id,name',
+                        'status:id,is_converted',
+                    ]);
+            },
+
+            'user:id,name',
+
+        ]);
 
         /*
         |--------------------------------------------------------------------------
-        | Apply Filters
+        | Actual Call Time Sorting
         |--------------------------------------------------------------------------
+        |
+        | Latest actual call first.
+        | If call_at is null, created_at will be used.
+        | Same time records are sorted by ID.
+        |
         */
 
-        $query = clone $historyQuery;
+        // Latest history for the same lead, independent of report filters.
+        // Preserve employee access restrictions for non-super-admin users.
+        $latestHistory = CallHistory::query()
+            ->from('call_histories as latest_history')
+            ->whereColumn('latest_history.lead_id', 'call_histories.lead_id')
+            ->orderByRaw('COALESCE(latest_history.call_at, latest_history.created_at) DESC')
+            ->orderByDesc('latest_history.id')
+            ->limit(1);
+
+        $this->scopeCallHistory($latestHistory, $user, $visibleUserIds, 'latest_history');
+
+        $query->select('call_histories.*')->addSelect([
+            'latest_follow_up_note' => $this->visibleFollowUps($user)
+                ->select('notes')
+                ->whereColumn('follow_ups.lead_id', 'call_histories.lead_id')
+                ->orderByDesc('follow_ups.created_at')
+                ->orderByDesc('follow_ups.id')
+                ->limit(1),
+            'latest_call_status' => (clone $latestHistory)->select('latest_history.call_status'),
+            'latest_call_type' => (clone $latestHistory)->select('latest_history.call_type'),
+        ]);
+
+        $histories = $query
+            ->orderByRaw(
+                'COALESCE(
+                    call_histories.call_at,
+                    call_histories.created_at
+                ) DESC'
+            )
+            ->orderByDesc('call_histories.id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        $cardFilters = $this->reportCardFilters($filters);
+        $cardFilters['per_page'] = $perPage;
+
+        return view('calling-crm.index', [
+
+            'title' => $withoutLead ? 'Calls Without Lead' : 'Calling Leads',
+            'reportRoute' => $reportRoute,
+            'showSalesCard' => $showSalesCard,
+            'canDeleteHistory' => $isSuperAdmin && $user->is_active,
+
+            'histories' => $histories,
+
+            'categories' => $categories,
+
+            'statuses' => $statuses,
+
+            'users' => $users,
+
+            'isSuperAdmin' => $isSuperAdmin,
+            'visibleUserIds' => $visibleUserIds,
+
+            'canFilterEmployees' => $canFilterEmployees,
+
+            'selectedUserId' => $selectedUserId,
+
+            'selectedStatus' => $selectedStatus,
+
+            'dateRange' => $dateRange,
+
+            'search' => $search,
+
+            'callSource' => $callSource,
+
+            'withoutLead' => $withoutLead,
+
+            'filters' => $filters,
+
+            'perPage' => $perPage,
+
+            'maxPerPage' => self::MAX_PER_PAGE,
+
+            'cardFilters' => $cardFilters,
+
+            'today' => $today,
+
+            'reportTimezone' => $reportTimezone,
+
+            'storageTimezone' => $storageTimezone,
+
+            'todayOverview' => $todayOverview,
+
+            'filteredOverview' => $filteredOverview,
+            'showTodayOverview' => $showTodayOverview,
+
+            'inactiveCallers' => $inactiveCallers,
+
+        ]);
+    }
+
+    public function sales(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user->can('calling-crm.view') && $user->canWorkOnLeads('normal'), 403);
+
+        $filters = $request->validate($this->reportFilterRules());
+
+        $visibleUserIds = $user->hasRole('super_admin') ? null : $this->visibleUserIds($user);
+        $canFilterEmployees = $visibleUserIds === null || count($visibleUserIds) > 1;
+        $selectedUserId = isset($filters['user_id']) ? (int) $filters['user_id'] : null;
+        if ($visibleUserIds !== null && $selectedUserId !== null) {
+            abort_unless(in_array($selectedUserId, $visibleUserIds, true), 403);
+        }
+        if (!$canFilterEmployees) {
+            $selectedUserId = (int) $user->id;
+        }
+
+        $categoryId = isset($filters['category']) ? (int) $filters['category'] : null;
+        $search = trim($filters['search'] ?? '');
+        $reportTimezone = 'Asia/Kolkata';
+        $storageTimezone = config('app.timezone', 'UTC');
+        $today = CarbonImmutable::now($reportTimezone)->startOfDay();
+        $fromCallHistory = $request->boolean('from_call_history');
+
+        $query = $this->filteredSaleLeadsQuery(
+            $user, $visibleUserIds, $selectedUserId, $categoryId,
+            $filters, $fromCallHistory, $today, $reportTimezone, $storageTimezone
+        );
+
+        $categories = Category::query()
+            ->whereIn('id', $this->saleLeadsQuery($user, $visibleUserIds, $selectedUserId, null)
+                ->whereNotNull('category_id')
+                ->select('category_id'))
+            ->orderBy('name')
+            ->get(['id', 'name']);
+
+        $users = $canFilterEmployees
+            ? User::query()
+                ->when($visibleUserIds !== null, fn (Builder $users) => $users->whereIn('id', $visibleUserIds))
+                ->orderBy('name')
+                ->get(['id', 'name'])
+            : collect();
+
+        return view('calling-crm.sales', [
+            'leads' => $query->with(['assignedUser:id,name', 'leadCategory:id,name'])
+                ->orderByDesc('leads.updated_at')
+                ->orderByDesc('leads.id')
+                ->paginate((int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE))
+                ->withQueryString(),
+            'categories' => $categories,
+            'categoryId' => $categoryId,
+            'users' => $users,
+            'canFilterEmployees' => $canFilterEmployees,
+            'selectedUserId' => $selectedUserId,
+            'search' => $search,
+            'canUndoSale' => $visibleUserIds === null && $user->is_active,
+            'historyFilters' => $this->reportCardFilters($filters),
+            'fromCallHistory' => $fromCallHistory,
+        ]);
+    }
+
+    private function reportFilterRules(): array
+    {
+        return [
+            'search' => 'nullable|string|max:255',
+            
+            'hot_only' => 'nullable|boolean',
+            'sales_only' => 'nullable|boolean',
+            'from_call_history' => 'nullable|boolean',
+            'lead_id' => 'nullable|integer|min:1',
+            'category' => 'nullable|integer|min:1',
+            'status' => 'nullable|string|max:255',
+            'user_id' => 'nullable|integer|min:1',
+
+            'date_range' => [
+                'nullable',
+                'in:all,today,yesterday,last_7_days,last_30_days,custom',
+            ],
+
+            'date_from' => [
+                'exclude_unless:date_range,custom',
+                'required',
+                'date_format:Y-m-d',
+            ],
+
+            'date_to' => [
+                'exclude_unless:date_range,custom',
+                'required',
+                'date_format:Y-m-d',
+                'after_or_equal:date_from',
+            ],
+
+            'status_source' => 'nullable|in:lead,history',
+
+            'call_source' => 'nullable|in:all,crm,dialed',
+
+            'direction' => 'nullable|in:incoming,outgoing',
+
+            'call_type' => [
+                'nullable',
+                'in:incoming,outgoing,missed,rejected',
+            ],
+
+            'without_lead' => 'nullable|boolean',
+
+            'per_page' => [
+                'nullable',
+                'integer',
+                'min:1',
+                'max:' . self::MAX_PER_PAGE,
+            ],
+        ];
+    }
+
+    private function reportCardFilters(array $filters): array
+    {
+        $keys = [
+            'search', 'hot_only', 'lead_id', 'category', 'status', 'user_id',
+            'date_range', 'date_from', 'date_to', 'status_source', 'call_source',
+            'direction', 'call_type', 'per_page',
+        ];
+
+        return array_filter(
+            array_intersect_key($filters, array_flip($keys)),
+            fn ($value) => $value !== null && $value !== ''
+        );
+    }
+
+    private function applyReportFilters(
+        Builder $query,
+        array $filters,
+        bool $withoutLead,
+        CarbonImmutable $today,
+        string $reportTimezone,
+        string $storageTimezone
+    ): void {
+        $search = trim($filters['search'] ?? '');
+        $selectedStatus = $this->normalizeStatus($filters['status'] ?? null);
+        $callSource = $filters['call_source'] ?? 'all';
+        $dateRange = $filters['date_range'] ?? 'all';
 
         if (!$withoutLead && !empty($filters['hot_only'])) {
             $query->whereHas('lead', fn (Builder $lead) => $lead->where('temperature', 'hot'));
@@ -467,6 +746,8 @@ class CallingCrmController extends Controller
         |--------------------------------------------------------------------------
         */
 
+        $tomorrow = $today->addDay();
+
         $callDates = match ($dateRange) {
 
             'today' => [
@@ -514,268 +795,75 @@ class CallingCrmController extends Controller
                 $end->setTimezone($storageTimezone)
             );
         }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Existing Importable Leads Export
-        |--------------------------------------------------------------------------
-        */
-
-        if (!$withoutLead && $request->boolean('export_leads')) {
-
-            $contactsQuery = Lead::query()
-                ->whereIn(
-                    'leads.id',
-                    (clone $query)
-                        ->whereNotNull('lead_id')
-                        ->select('lead_id')
-                );
-
-            if (!$isSuperAdmin) {
-
-                $contactsQuery->where(
-                    'assigned_to',
-                    $user->id
-                );
-            }
-
-            $filename = 'call-history-leads-'
-                . now($reportTimezone)->format('Y-m-d-His')
-                . '.xlsx';
-
-            $download = Excel::download(
-                new CallingCrmLeadsExport($contactsQuery),
-                $filename
-            );
-
-            $download->headers->set(
-                'Cache-Control',
-                'private, no-store'
-            );
-
-            return $download;
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | Load Relations
-        |--------------------------------------------------------------------------
-        */
-
-        if (!$withoutLead) {
-            $rankedCalls = (clone $query)
-                ->reorder()
-                ->select('call_histories.id')
-                ->selectRaw(
-                    'ROW_NUMBER() OVER (
-                        PARTITION BY call_histories.lead_id
-                        ORDER BY COALESCE(call_histories.call_at, call_histories.created_at) DESC,
-                            call_histories.id DESC
-                    ) AS lead_row_number'
-                );
-
-            $query = CallHistory::query()->whereIn(
-                'call_histories.id',
-                DB::query()
-                    ->fromSub($rankedCalls->toBase(), 'ranked_calls')
-                    ->select('ranked_calls.id')
-                    ->where('ranked_calls.lead_row_number', 1)
-            );
-        }
-
-        $query->with([
-
-            'lead' => function ($leadQuery) use ($user, $visibleUserIds) {
-
-                $leadQuery->withTrashed()
-                    ->withCount(['callHistories' => function ($calls) use ($user, $visibleUserIds) {
-                        $this->scopeCallHistory($calls, $user, $visibleUserIds);
-                    }])
-                    ->with([
-                        'leadCategory:id,name',
-                        'status:id,is_converted',
-                    ]);
-            },
-
-            'user:id,name',
-
-        ]);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Actual Call Time Sorting
-        |--------------------------------------------------------------------------
-        |
-        | Latest actual call first.
-        | If call_at is null, created_at will be used.
-        | Same time records are sorted by ID.
-        |
-        */
-
-        // Latest history for the same lead, independent of report filters.
-        // Preserve employee access restrictions for non-super-admin users.
-        $latestHistory = CallHistory::query()
-            ->from('call_histories as latest_history')
-            ->whereColumn('latest_history.lead_id', 'call_histories.lead_id')
-            ->orderByRaw('COALESCE(latest_history.call_at, latest_history.created_at) DESC')
-            ->orderByDesc('latest_history.id')
-            ->limit(1);
-
-        $this->scopeCallHistory($latestHistory, $user, $visibleUserIds, 'latest_history');
-
-        $query->select('call_histories.*')->addSelect([
-            'latest_follow_up_note' => $this->visibleFollowUps($user)
-                ->select('notes')
-                ->whereColumn('follow_ups.lead_id', 'call_histories.lead_id')
-                ->orderByDesc('follow_ups.created_at')
-                ->orderByDesc('follow_ups.id')
-                ->limit(1),
-            'latest_call_status' => (clone $latestHistory)->select('latest_history.call_status'),
-            'latest_call_type' => (clone $latestHistory)->select('latest_history.call_type'),
-        ]);
-
-        $histories = $query
-            ->orderByRaw(
-                'COALESCE(
-                    call_histories.call_at,
-                    call_histories.created_at
-                ) DESC'
-            )
-            ->orderByDesc('call_histories.id')
-            ->paginate($perPage)
-            ->withQueryString();
-
-        $cardFilters = [
-            'per_page' => $perPage,
-        ];
-
-        if ($categoryId !== null) {
-
-            $cardFilters['category'] = $categoryId;
-        }
-
-        if ($canFilterEmployees && $selectedUserId !== null) {
-
-            $cardFilters['user_id'] = $selectedUserId;
-        }
-
-        return view('calling-crm.index', [
-
-            'title' => $withoutLead ? 'Calls Without Lead' : 'Calling Leads',
-            'reportRoute' => $reportRoute,
-            'showSalesCard' => $showSalesCard,
-            'canDeleteHistory' => $isSuperAdmin && $user->is_active,
-
-            'histories' => $histories,
-
-            'categories' => $categories,
-
-            'statuses' => $statuses,
-
-            'users' => $users,
-
-            'isSuperAdmin' => $isSuperAdmin,
-            'visibleUserIds' => $visibleUserIds,
-
-            'canFilterEmployees' => $canFilterEmployees,
-
-            'selectedUserId' => $selectedUserId,
-
-            'selectedStatus' => $selectedStatus,
-
-            'dateRange' => $dateRange,
-
-            'search' => $search,
-
-            'callSource' => $callSource,
-
-            'withoutLead' => $withoutLead,
-
-            'filters' => $filters,
-
-            'perPage' => $perPage,
-
-            'maxPerPage' => self::MAX_PER_PAGE,
-
-            'cardFilters' => $cardFilters,
-
-            'today' => $today,
-
-            'reportTimezone' => $reportTimezone,
-
-            'storageTimezone' => $storageTimezone,
-
-            'todayOverview' => $todayOverview,
-
-            'overallOverview' => $overallOverview,
-
-            'inactiveCallers' => $inactiveCallers,
-
-        ]);
     }
 
-    public function sales(Request $request)
-    {
-        $user = $request->user();
-        abort_unless($user->can('calling-crm.view') && $user->canWorkOnLeads('normal'), 403);
-
-        $filters = $request->validate([
-            'search' => ['nullable', 'string', 'max:255'],
-            'category' => ['nullable', 'integer', 'min:1'],
-            'user_id' => ['nullable', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
-        ]);
-
-        $visibleUserIds = $user->hasRole('super_admin') ? null : $this->visibleUserIds($user);
-        $canFilterEmployees = $visibleUserIds === null || count($visibleUserIds) > 1;
-        $selectedUserId = isset($filters['user_id']) ? (int) $filters['user_id'] : null;
-        if ($visibleUserIds !== null && $selectedUserId !== null) {
-            abort_unless(in_array($selectedUserId, $visibleUserIds, true), 403);
-        }
-        if (!$canFilterEmployees) {
-            $selectedUserId = (int) $user->id;
-        }
-
-        $categoryId = isset($filters['category']) ? (int) $filters['category'] : null;
-        $query = $this->saleLeadsQuery($user, $visibleUserIds, $selectedUserId, $categoryId);
+    /**
+     * Sales have no dedicated conversion timestamp in this database.
+     * Date-based Sales counts therefore mean currently sold leads with at
+     * least one call matching the selected call date and call filters.
+     * All-time Sales still includes sold leads without call history.
+     */
+    private function filteredSaleLeadsQuery(
+        User $user,
+        ?array $visibleUserIds,
+        ?int $selectedUserId,
+        ?int $categoryId,
+        array $filters,
+        bool $fromCallHistory,
+        CarbonImmutable $today,
+        string $reportTimezone,
+        string $storageTimezone
+    ): Builder {
+        $leads = $this->saleLeadsQuery($user, $visibleUserIds, $selectedUserId, $categoryId);
         $search = trim($filters['search'] ?? '');
-        if ($search !== '') {
-            $term = '%' . $search . '%';
-            $query->where(fn (Builder $leads) => $leads
-                ->where('name', 'like', $term)
-                ->orWhere('company_name', 'like', $term)
-                ->orWhere('mobile', 'like', $term)
-                ->orWhere('alternate_mobile', 'like', $term));
+
+        if (!empty($filters['hot_only'])) {
+            $leads->where('leads.temperature', 'hot');
         }
 
-        $categories = Category::query()
-            ->whereIn('id', $this->saleLeadsQuery($user, $visibleUserIds, $selectedUserId, null)
-                ->whereNotNull('category_id')
-                ->select('category_id'))
-            ->orderBy('name')
-            ->get(['id', 'name']);
+        if (!empty($filters['lead_id'])) {
+            $leads->where('leads.id', $filters['lead_id']);
+        }
 
-        $users = $canFilterEmployees
-            ? User::query()
-                ->when($visibleUserIds !== null, fn (Builder $users) => $users->whereIn('id', $visibleUserIds))
-                ->orderBy('name')
-                ->get(['id', 'name'])
-            : collect();
+        // Preserve the Sale Leads menu's existing standalone lead search.
+        if (!$fromCallHistory && $search !== '') {
+            $term = '%' . $search . '%';
+            $leads->where(fn (Builder $query) => $query
+                ->where('leads.name', 'like', $term)
+                ->orWhere('leads.company_name', 'like', $term)
+                ->orWhere('leads.mobile', 'like', $term)
+                ->orWhere('leads.alternate_mobile', 'like', $term));
+        }
 
-        return view('calling-crm.sales', [
-            'leads' => $query->with(['assignedUser:id,name', 'leadCategory:id,name'])
-                ->orderByDesc('leads.updated_at')
-                ->orderByDesc('leads.id')
-                ->paginate((int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE))
-                ->withQueryString(),
-            'categories' => $categories,
-            'categoryId' => $categoryId,
-            'users' => $users,
-            'canFilterEmployees' => $canFilterEmployees,
-            'selectedUserId' => $selectedUserId,
-            'search' => $search,
-            'canUndoSale' => $visibleUserIds === null && $user->is_active,
-        ]);
+        $needsHistory =
+            ($filters['date_range'] ?? 'all') !== 'all'
+            || ($filters['call_source'] ?? 'all') !== 'all'
+            || !empty($filters['status'])
+            || !empty($filters['direction'])
+            || !empty($filters['call_type'])
+            || ($fromCallHistory && $search !== '');
+
+        if ($needsHistory) {
+            $histories = CallHistory::query()->whereNotNull('call_histories.lead_id');
+            $this->scopeCallHistory($histories, $user, $visibleUserIds);
+
+            if ($selectedUserId !== null) {
+                $histories->where('call_histories.user_id', $selectedUserId);
+            }
+
+            $callFilters = $filters;
+            if (!$fromCallHistory) {
+                unset($callFilters['search']);
+            }
+
+            $this->applyReportFilters(
+                $histories, $callFilters, false, $today, $reportTimezone, $storageTimezone
+            );
+
+            $leads->whereIn('leads.id', $histories->select('call_histories.lead_id'));
+        }
+
+        return $leads;
     }
 
     private function saleLeadsQuery(
