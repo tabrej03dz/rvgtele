@@ -6,7 +6,7 @@
     <div class="space-y-4">
         <header class="flex flex-wrap items-center justify-between gap-3">
             <h1 class="text-xl font-bold text-slate-900">Renewed Leads</h1>
-            <a href="{{ route('renewal-call-history.index') }}"
+            <a href="{{ route('renewal-call-history.index', $fromCallHistory ? $historyFilters : []) }}"
                 class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
                 Back to Renewal Call History
             </a>
@@ -29,6 +29,17 @@
         <form method="GET" action="{{ route('renewal-call-history.renewed') }}"
             class="grid items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2 xl:grid-cols-3">
             <input type="hidden" name="per_page" value="{{ $leads->perPage() }}">
+
+            @if ($fromCallHistory)
+                <input type="hidden" name="from_call_history" value="1">
+            @endif
+
+            @foreach (['hot_only', 'status', 'date_range', 'date_from', 'date_to', 'direction', 'call_type', 'no_leads'] as $key)
+                @if (isset($historyFilters[$key]))
+                    <input type="hidden" name="{{ $key }}" value="{{ $historyFilters[$key] }}">
+                @endif
+            @endforeach
+
             @if ($renewalLeadId !== null)
                 <input type="hidden" name="renewal_lead_id" value="{{ $renewalLeadId }}">
             @endif
@@ -36,7 +47,7 @@
             <label class="min-w-0 text-sm font-medium text-slate-700">
                 Search Customer
                 <input type="search" name="search" maxlength="255" value="{{ $search }}"
-                    placeholder="Name, business, mobile or lead ID"
+                    placeholder="{{ $fromCallHistory ? 'Name, mobile, employee or lead ID' : 'Name, business, mobile or lead ID' }}"
                     class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2">
             </label>
 
@@ -81,6 +92,44 @@
                 </a>
             </div>
         </form>
+
+        @php
+            $dateRangeLabels = [
+                'all' => 'All Time',
+                'today' => 'Today',
+                'yesterday' => 'Yesterday',
+                'last_7_days' => 'Last 7 Days',
+                'last_30_days' => 'Last 30 Days',
+                'custom' => 'Custom Date Range',
+            ];
+            $renewedDateRange = $historyFilters['date_range'] ?? 'all';
+            $renewedRangeLabel = $renewedDateRange === 'custom'
+                ? ($historyFilters['date_from'] ?? '') . ' to ' . ($historyFilters['date_to'] ?? '')
+                : $dateRangeLabels[$renewedDateRange];
+        @endphp
+
+        @if ($fromCallHistory || $renewedDateRange !== 'all')
+            <p class="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700">
+                <strong>Call date:</strong> {{ $renewedRangeLabel }}
+                @foreach (['status' => 'Call status', 'direction' => 'Direction', 'call_type' => 'Call type'] as $key => $label)
+                    @if (!empty($historyFilters[$key]))
+                        · <strong>{{ $label }}:</strong> {{ ucwords(str_replace('_', ' ', $historyFilters[$key])) }}
+                    @endif
+                @endforeach
+                @if (!empty($historyFilters['hot_only']))
+                    · Hot leads only
+                @endif
+                @if (!empty($historyFilters['renewal_lead_id']))
+                    · Lead ID {{ $historyFilters['renewal_lead_id'] }}
+                @endif
+                @if (!empty($historyFilters['no_leads']))
+                    · No linked leads
+                @endif
+                @if ($renewedDateRange !== 'all')
+                    <span class="block mt-1">Currently marked renewed leads with matching calls in the selected date range (not the renewal marking date).</span>
+                @endif
+            </p>
+        @endif
 
         <section class="overflow-hidden rounded-xl border border-slate-200 bg-white" aria-label="Renewed leads">
             <p class="border-b border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700">

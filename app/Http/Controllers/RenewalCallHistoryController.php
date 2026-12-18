@@ -223,10 +223,7 @@ class RenewalCallHistoryController extends Controller
                 0
             ),
 
-            'interested' => (int) $counts->get(
-                'interested',
-                0
-            ),
+            'interested' => (int) $counts->only(['interested', 'intrested'])->sum(),
 
             'not_interested' => (int) $counts->get(
                 'not_interested',
@@ -286,45 +283,7 @@ class RenewalCallHistoryController extends Controller
 
     public function index(Request $request)
     {
-        $filters = $request->validate([
-
-            'activity_only' => 'sometimes|boolean',
-            'search' => 'nullable|string|max:255',
-            'hot_only' => 'nullable|boolean',
-            'renewed_only' => 'nullable|boolean',
-
-            'user_id' => 'nullable|integer|min:1',
-
-            'renewal_lead_id' => 'nullable|integer|min:1',
-
-            'status' => 'nullable|string|max:100',
-
-            'customer_status' => 'nullable|in:active,inactive',
-
-            'package' => 'nullable|in:expiring_soon,expired_two_months',
-
-            'direction' => 'nullable|in:incoming,outgoing',
-
-            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected,dialed,dial',
-            'no_leads' => 'nullable|boolean',
-
-            'date_range' => 'nullable|in:all,today,yesterday,last_7_days,last_30_days,custom',
-
-            'date_from' => [
-                'exclude_unless:date_range,custom',
-                'required',
-                'date_format:Y-m-d',
-            ],
-
-            'date_to' => [
-                'exclude_unless:date_range,custom',
-                'required',
-                'date_format:Y-m-d',
-                'after_or_equal:date_from',
-            ],
-
-            'per_page' => 'nullable|integer|min:1|max:500',
-        ]);
+        $filters = $request->validate($this->reportFilterRules());
 
         $user = $request->user();
 
@@ -337,7 +296,7 @@ class RenewalCallHistoryController extends Controller
 
         $search = trim($filters['search'] ?? '');
 
-        $selectedStatus = $filters['status'] ?? '';
+        $selectedStatus = $this->normalizeReportStatus($filters['status'] ?? '');
 
         $dateRange = $filters['date_range'] ?? 'all';
 
@@ -377,9 +336,10 @@ class RenewalCallHistoryController extends Controller
 
         $showRenewedCard = $user->canWorkOnLeads('renewal');
         if ($request->boolean('renewed_only')) {
-            return redirect()->route('renewal-call-history.renewed', $request->only([
-                'search', 'user_id', 'renewal_lead_id', 'customer_status', 'package', 'per_page',
-            ]));
+            return redirect()->route('renewal-call-history.renewed', array_merge(
+                $this->reportCardFilters($filters),
+                ['from_call_history' => 1]
+            ));
         }
 
         $users = collect();
@@ -430,173 +390,44 @@ class RenewalCallHistoryController extends Controller
             'renewalLead',
             fn (Builder $lead) => $lead->where('is_renewed', true)
         );
-        $todayQuery = clone $historyQuery;
-        $this->withinDates(
-            $todayQuery,
-            $today->setTimezone($storageTimezone),
-            $tomorrow->setTimezone($storageTimezone)
-        );
-
-        $todayOverview = $this->overview($todayQuery);
-        $overallOverview = $this->overview($historyQuery);
-        if ($showRenewedCard) {
-            $renewedLeads = $this->renewedLeadsQuery($request, $companyId, $visibleUserIds, $selectedUserId);
-            $this->applyRenewalLeadFilters($renewedLeads, $customerStatus, $packageFilter, $today);
-            $overallOverview['renewed'] = $renewedLeads->count();
-        }
-
+        // Keep dropdown options available even if a date/status filter has no results.
         $statuses = (clone $historyQuery)
             ->whereNotNull('call_status')
             ->distinct()
             ->orderBy('call_status')
             ->pluck('call_status')
-            ->map(fn ($status) => in_array(
-                $status,
-                ['not_answer', 'no_answer'],
-                true
-            ) ? 'not_answered' : $status)
+            ->map(fn ($status) => $this->normalizeReportStatus((string) $status))
+            ->push($selectedStatus)
+            ->filter(fn ($status) => $status !== '')
             ->unique()
+            ->sort()
             ->values();
 
-        /*
-        |--------------------------------------------------------------------------
-        | Report Filters
-        |--------------------------------------------------------------------------
-        */
-
+        // Apply the same filters used by the table before computing any card counts.
         $query = clone $historyQuery;
+        $this->applyReportFilters($query, $filters, $today, $reportTimezone, $storageTimezone);
 
-        if (!empty($filters['no_leads'])) {
-            $query->whereNull('renewal_call_histories.renewal_lead_id');
-        }
+        $filteredOverview = $this->overview($query);
 
-        if (!empty($filters['hot_only'])) {
-            $query->whereHas('renewalLead', fn (Builder $lead) => $lead->where('is_hot', true));
-        }
-
-        if (!empty($filters['renewal_lead_id'])) {
-
-            $query->where(
-                'renewal_call_histories.renewal_lead_id',
-                $filters['renewal_lead_id']
-            );
-        }
-
-        if ($search !== '') {
-
-            $term = "%{$search}%";
-
-            $query->where(
-                function (Builder $calls) use ($term, $search) {
-
-                    $calls->where('mobile', 'like', $term)
-
-                        ->orWhereHas(
-                            'renewalLead',
-                            function (Builder $lead) use ($term) {
-
-                                $lead->where('name', 'like', $term)
-                                    ->orWhere('business_name', 'like', $term)
-                                    ->orWhere('phone', 'like', $term)
-                                    ->orWhere('phone1', 'like', $term)
-                                    ->orWhere('change_number', 'like', $term);
-                            }
-                        )
-
-                        ->orWhereHas(
-                            'user',
-                            fn (Builder $employee) =>
-                                $employee->where('name', 'like', $term)
-                        );
-
-                    if (ctype_digit($search)) {
-
-                        $calls->orWhere(
-                            'renewal_lead_id',
-                            (int) $search
-                        );
-                    }
-                }
-            );
-        }
-
-        if ($selectedStatus === 'not_answered') {
-
-            $query->whereIn('call_status', [
-                'not_answered',
-                'not_answer',
-                'no_answer',
-            ]);
-
-        } elseif ($selectedStatus !== '') {
-
-            $query->where(
-                'call_status',
-                $selectedStatus
-            );
-        }
-
-        if (!empty($filters['direction'])) {
-
-            $query->where(
-                'direction',
-                $filters['direction']
-            );
-        }
-
-        $this->filterCallType($query, $filters['call_type'] ?? null);
-
-        /*
-        |--------------------------------------------------------------------------
-        | Date Range
-        |--------------------------------------------------------------------------
-        */
-
-        $dates = match ($dateRange) {
-
-            'today' => [
-                $today,
-                $tomorrow,
-            ],
-
-            'yesterday' => [
-                $today->subDay(),
-                $today,
-            ],
-
-            'last_7_days' => [
-                $today->subDays(6),
-                $tomorrow,
-            ],
-
-            'last_30_days' => [
-                $today->subDays(29),
-                $tomorrow,
-            ],
-
-            'custom' => [
-
-                CarbonImmutable::parse(
-                    $filters['date_from'],
-                    $reportTimezone
-                )->startOfDay(),
-
-                CarbonImmutable::parse(
-                    $filters['date_to'],
-                    $reportTimezone
-                )->startOfDay()->addDay(),
-            ],
-
-            default => null,
-        };
-
-        if ($dates !== null) {
-
+        // Retain the two original overview sections only on the initial page.
+        // An explicit date filter has a single overview for that exact period.
+        $showTodayOverview = !$request->filled('date_range');
+        $todayOverview = [];
+        if ($showTodayOverview) {
+            $todayQuery = clone $query;
             $this->withinDates(
-                $query,
-                $dates[0]->setTimezone($storageTimezone),
-                $dates[1]->setTimezone($storageTimezone)
+                $todayQuery,
+                $today->setTimezone($storageTimezone),
+                $tomorrow->setTimezone($storageTimezone)
             );
+            $todayOverview = $this->overview($todayQuery);
+        }
+
+        if ($showRenewedCard) {
+            $filteredOverview['renewed'] = $this->filteredRenewedLeadsQuery(
+                $request, $companyId, $visibleUserIds, $selectedUserId,
+                $filters, true, $today, $reportTimezone, $storageTimezone
+            )->count();
         }
 
         /*
@@ -730,19 +561,8 @@ class RenewalCallHistoryController extends Controller
 
             ->withQueryString();
 
-        $cardFilters = array_filter([
-
-            'user_id' => $canFilterEmployees
-                ? $selectedUserId
-                : null,
-
-            'customer_status' => $customerStatus,
-
-            'package' => $packageFilter,
-
-            'per_page' => $perPage,
-
-        ], fn ($value) => $value !== null && $value !== '');
+        $cardFilters = $this->reportCardFilters($filters);
+        $cardFilters['per_page'] = $perPage;
 
         return view('renewal-call-history.index', compact(
 
@@ -778,7 +598,9 @@ class RenewalCallHistoryController extends Controller
 
             'todayOverview',
 
-            'overallOverview',
+            'filteredOverview',
+
+            'showTodayOverview',
 
             'cardFilters',
 
@@ -792,14 +614,7 @@ class RenewalCallHistoryController extends Controller
         $user = $request->user();
         abort_unless($user->is_active && $user->can('leads.view') && $user->canWorkOnLeads('renewal'), 403);
 
-        $filters = $request->validate([
-            'search' => 'nullable|string|max:255',
-            'user_id' => 'nullable|integer|min:1',
-            'renewal_lead_id' => 'nullable|integer|min:1',
-            'customer_status' => 'nullable|in:active,inactive',
-            'package' => 'nullable|in:expiring_soon,expired_two_months',
-            'per_page' => 'nullable|integer|min:1|max:500',
-        ]);
+        $filters = $request->validate($this->reportFilterRules());
 
         $companyId = $this->companyId($request);
         $visibleUserIds = $this->visibleUserIds($request);
@@ -810,27 +625,16 @@ class RenewalCallHistoryController extends Controller
         $renewalLeadId = $filters['renewal_lead_id'] ?? null;
         $search = trim($filters['search'] ?? '');
 
-        $query = $this->renewedLeadsQuery($request, $companyId, $visibleUserIds, $selectedUserId);
-        $this->applyRenewalLeadFilters($query, $customerStatus, $packageFilter, CarbonImmutable::today('Asia/Kolkata'));
+        $reportTimezone = 'Asia/Kolkata';
+        $storageTimezone = config('app.timezone', 'UTC');
+        $today = CarbonImmutable::now($reportTimezone)->startOfDay();
+        $fromCallHistory = $request->boolean('from_call_history');
+        $historyFilters = $this->reportCardFilters($filters);
 
-        if ($renewalLeadId !== null) {
-            $query->whereKey((int) $renewalLeadId);
-        }
-
-        if ($search !== '') {
-            $term = '%' . $search . '%';
-            $query->where(function (Builder $leads) use ($term, $search): void {
-                $leads->where('name', 'like', $term)
-                    ->orWhere('business_name', 'like', $term)
-                    ->orWhere('phone', 'like', $term)
-                    ->orWhere('phone1', 'like', $term)
-                    ->orWhere('change_number', 'like', $term);
-
-                if (ctype_digit($search) && strlen($search) <= strlen((string) PHP_INT_MAX)) {
-                    $leads->orWhere('renewal_leads.id', (int) $search);
-                }
-            });
-        }
+        $query = $this->filteredRenewedLeadsQuery(
+            $request, $companyId, $visibleUserIds, $selectedUserId,
+            $filters, $fromCallHistory, $today, $reportTimezone, $storageTimezone
+        );
 
         $users = $canFilterEmployees
             ? User::query()
@@ -863,8 +667,309 @@ class RenewalCallHistoryController extends Controller
             'customerStatus',
             'packageFilter',
             'renewalLeadId',
-            'canUndoRenewed'
+            'canUndoRenewed',
+            'historyFilters',
+            'fromCallHistory'
         ));
+    }
+
+    private function reportFilterRules(): array
+    {
+        return [
+
+            'activity_only' => 'sometimes|boolean',
+            'search' => 'nullable|string|max:255',
+            'hot_only' => 'nullable|boolean',
+            'renewed_only' => 'nullable|boolean',
+            'from_call_history' => 'nullable|boolean',
+
+            'user_id' => 'nullable|integer|min:1',
+
+            'renewal_lead_id' => 'nullable|integer|min:1',
+
+            'status' => 'nullable|string|max:100',
+
+            'customer_status' => 'nullable|in:active,inactive',
+
+            'package' => 'nullable|in:expiring_soon,expired_two_months',
+
+            'direction' => 'nullable|in:incoming,outgoing',
+
+            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected,dialed,dial',
+            'no_leads' => 'nullable|boolean',
+
+            'date_range' => 'nullable|in:all,today,yesterday,last_7_days,last_30_days,custom',
+
+            'date_from' => [
+                'exclude_unless:date_range,custom',
+                'required',
+                'date_format:Y-m-d',
+            ],
+
+            'date_to' => [
+                'exclude_unless:date_range,custom',
+                'required',
+                'date_format:Y-m-d',
+                'after_or_equal:date_from',
+            ],
+
+            'per_page' => 'nullable|integer|min:1|max:500',
+        ];
+    }
+
+    private function normalizeReportStatus(string $status): string
+    {
+        return match ($status) {
+            'not_answer', 'no_answer' => 'not_answered',
+            'intrested' => 'interested',
+            default => $status,
+        };
+    }
+
+    private function reportCardFilters(array $filters): array
+    {
+        $keys = [
+            'search', 'hot_only', 'user_id', 'renewal_lead_id', 'status',
+            'customer_status', 'package', 'direction', 'call_type', 'no_leads',
+            'date_range', 'date_from', 'date_to', 'per_page',
+        ];
+
+        return array_filter(
+            array_intersect_key($filters, array_flip($keys)),
+            fn ($value) => $value !== null && $value !== ''
+        );
+    }
+
+    private function applyReportFilters(
+        Builder $query,
+        array $filters,
+        CarbonImmutable $today,
+        string $reportTimezone,
+        string $storageTimezone
+    ): void {
+        $search = trim($filters['search'] ?? '');
+        $selectedStatus = $this->normalizeReportStatus($filters['status'] ?? '');
+        $dateRange = $filters['date_range'] ?? 'all';
+
+        if (!empty($filters['no_leads'])) {
+            $query->whereNull('renewal_call_histories.renewal_lead_id');
+        }
+
+        if (!empty($filters['hot_only'])) {
+            $query->whereHas('renewalLead', fn (Builder $lead) => $lead->where('is_hot', true));
+        }
+
+        if (!empty($filters['renewal_lead_id'])) {
+
+            $query->where(
+                'renewal_call_histories.renewal_lead_id',
+                $filters['renewal_lead_id']
+            );
+        }
+
+        if ($search !== '') {
+
+            $term = "%{$search}%";
+
+            $query->where(
+                function (Builder $calls) use ($term, $search) {
+
+                    $calls->where('mobile', 'like', $term)
+
+                        ->orWhereHas(
+                            'renewalLead',
+                            function (Builder $lead) use ($term) {
+
+                                $lead->where('name', 'like', $term)
+                                    ->orWhere('business_name', 'like', $term)
+                                    ->orWhere('phone', 'like', $term)
+                                    ->orWhere('phone1', 'like', $term)
+                                    ->orWhere('change_number', 'like', $term);
+                            }
+                        )
+
+                        ->orWhereHas(
+                            'user',
+                            fn (Builder $employee) =>
+                                $employee->where('name', 'like', $term)
+                        );
+
+                    if (ctype_digit($search)) {
+
+                        $calls->orWhere(
+                            'renewal_lead_id',
+                            (int) $search
+                        );
+                    }
+                }
+            );
+        }
+
+        if ($selectedStatus === 'not_answered') {
+
+            $query->whereIn('call_status', [
+                'not_answered',
+                'not_answer',
+                'no_answer',
+            ]);
+
+        } elseif ($selectedStatus === 'interested') {
+
+            $query->whereIn('call_status', ['interested', 'intrested']);
+
+        } elseif ($selectedStatus !== '') {
+
+            $query->where(
+                'call_status',
+                $selectedStatus
+            );
+        }
+
+        if (!empty($filters['direction'])) {
+
+            $query->where(
+                'direction',
+                $filters['direction']
+            );
+        }
+
+        $this->filterCallType($query, $filters['call_type'] ?? null);
+
+        /*
+        |--------------------------------------------------------------------------
+        | Date Range
+        |--------------------------------------------------------------------------
+        */
+
+        $tomorrow = $today->addDay();
+
+        $dates = match ($dateRange) {
+
+            'today' => [
+                $today,
+                $tomorrow,
+            ],
+
+            'yesterday' => [
+                $today->subDay(),
+                $today,
+            ],
+
+            'last_7_days' => [
+                $today->subDays(6),
+                $tomorrow,
+            ],
+
+            'last_30_days' => [
+                $today->subDays(29),
+                $tomorrow,
+            ],
+
+            'custom' => [
+
+                CarbonImmutable::parse(
+                    $filters['date_from'],
+                    $reportTimezone
+                )->startOfDay(),
+
+                CarbonImmutable::parse(
+                    $filters['date_to'],
+                    $reportTimezone
+                )->startOfDay()->addDay(),
+            ],
+
+            default => null,
+        };
+
+        if ($dates !== null) {
+
+            $this->withinDates(
+                $query,
+                $dates[0]->setTimezone($storageTimezone),
+                $dates[1]->setTimezone($storageTimezone)
+            );
+        }
+    }
+
+    /**
+     * No dedicated renewed_at timestamp exists in this database. For a
+     * date-filtered history report, count currently marked renewed leads
+     * having a matching call in that period, once per lead.
+     */
+    private function filteredRenewedLeadsQuery(
+        Request $request,
+        int $companyId,
+        ?array $visibleUserIds,
+        ?int $selectedUserId,
+        array $filters,
+        bool $fromCallHistory,
+        CarbonImmutable $today,
+        string $reportTimezone,
+        string $storageTimezone
+    ): Builder {
+        $leads = $this->renewedLeadsQuery($request, $companyId, $visibleUserIds, $selectedUserId);
+        $this->applyRenewalLeadFilters(
+            $leads,
+            $filters['customer_status'] ?? '',
+            $filters['package'] ?? '',
+            $today
+        );
+
+        if (!empty($filters['no_leads'])) {
+            // A call without a linked lead cannot represent a renewed lead.
+            return $leads->whereRaw('1 = 0');
+        }
+
+        if (!empty($filters['hot_only'])) {
+            $leads->where('renewal_leads.is_hot', true);
+        }
+
+        if (!empty($filters['renewal_lead_id'])) {
+            $leads->whereKey((int) $filters['renewal_lead_id']);
+        }
+
+        $search = trim($filters['search'] ?? '');
+        // Retain the existing standalone Renewed Leads search.
+        if (!$fromCallHistory && $search !== '') {
+            $term = '%' . $search . '%';
+            $leads->where(function (Builder $query) use ($term, $search): void {
+                $query->where('name', 'like', $term)
+                    ->orWhere('business_name', 'like', $term)
+                    ->orWhere('phone', 'like', $term)
+                    ->orWhere('phone1', 'like', $term)
+                    ->orWhere('change_number', 'like', $term);
+
+                if (ctype_digit($search) && strlen($search) <= strlen((string) PHP_INT_MAX)) {
+                    $query->orWhere('renewal_leads.id', (int) $search);
+                }
+            });
+        }
+
+        $needsHistory = ($filters['date_range'] ?? 'all') !== 'all'
+            || ($filters['status'] ?? '') !== ''
+            || !empty($filters['direction'])
+            || !empty($filters['call_type'])
+            || ($fromCallHistory && $search !== '');
+
+        if ($needsHistory) {
+            $calls = $this->historyQuery($request)
+                ->whereNotNull('renewal_call_histories.renewal_lead_id');
+
+            if ($selectedUserId !== null) {
+                $calls->where('renewal_call_histories.user_id', $selectedUserId);
+            }
+
+            $callFilters = $filters;
+            if (!$fromCallHistory) {
+                unset($callFilters['search']);
+            }
+
+            $this->applyReportFilters($calls, $callFilters, $today, $reportTimezone, $storageTimezone);
+
+            $leads->whereIn('renewal_leads.id', $calls->select('renewal_call_histories.renewal_lead_id'));
+        }
+
+        return $leads;
     }
 
     private function selectedEmployeeId(

@@ -42,6 +42,43 @@
             'last_30_days' => 'Last 30 Days',
             'custom' => 'Custom Date Range',
         ];
+
+        $overviewSections = [];
+
+        if ($showTodayOverview) {
+            $overviewSections[] = [
+                'title' => "Today's Calling Overview",
+                'range' => 'today',
+                'subtitle' => $today->format('d M Y, l'),
+                'counts' => $todayOverview,
+                'show_renewed' => false,
+            ];
+        }
+
+        $rangeSubtitle = $ranges[$dateRange];
+
+        if ($dateRange === 'custom') {
+            $rangeSubtitle = \Carbon\CarbonImmutable::parse($filters['date_from'], $reportTimezone)->format('d M Y')
+                . ' – '
+                . \Carbon\CarbonImmutable::parse($filters['date_to'], $reportTimezone)->format('d M Y');
+        } elseif ($dateRange === 'today') {
+            $rangeSubtitle = $today->format('d M Y, l');
+        } elseif ($dateRange === 'yesterday') {
+            $rangeSubtitle = $today->subDay()->format('d M Y, l');
+        }
+
+        $overviewSections[] = [
+            'title' => match ($dateRange) {
+                'all' => 'Overall Calling Overview',
+                'today' => "Today's Calling Overview",
+                'yesterday' => "Yesterday's Calling Overview",
+                default => 'Filtered Calling Overview',
+            },
+            'range' => $dateRange,
+            'subtitle' => $rangeSubtitle,
+            'counts' => $filteredOverview,
+            'show_renewed' => $showRenewedCard,
+        ];
     @endphp
 
     @include('partials.hot-lead-indicator-style')
@@ -119,7 +156,7 @@
             transition: 0.2s;
         }
 
-        .rch .rch-card:hover {
+        .rch .rch-card[href]:hover {
             border-color: #818cf8;
             transform: translateY(-2px);
         }
@@ -510,35 +547,64 @@
                 {{ session('renewal_mark_success') }}
             </p>
         @endif
-        @foreach([['title'=>"Today's Calling Overview",'range'=>'today','counts'=>$todayOverview],['title'=>'Overall Calling Overview','range'=>'all','counts'=>$overallOverview]] as $section)
+        @foreach($overviewSections as $section)
             <section class="rch-panel">
                 <div class="rch-panel-header">
                     <h2 class="rch-panel-title">{{ $section['title'] }}</h2>
                     <span class="rch-subtitle">
-                        {{ $section['range'] === 'today' ? $today->format('d M Y, l') : 'All Time' }}
+                        {{ $section['subtitle'] }}
                     </span>
                 </div>
                 <div class="rch-cards">
                     @foreach($cards as $key => [$name, $cardColor, $icon])
-                    @continue($key === 'renewed' && (!$showRenewedCard || $section['range'] !== 'all'))
+                    @continue($key === 'renewed' && !$section['show_renewed'])
                         @php
-                            $params = array_merge($cardFilters,['date_range'=>$section['range']]);
-                            if (in_array($key, ['missed', 'dialed'], true)) {
-                                $params['call_type'] = $key;
+                            $params = array_merge($cardFilters, ['date_range' => $section['range']]);
+
+                            if ($section['range'] !== 'custom') {
+                                unset($params['date_from'], $params['date_to']);
+                            }
+
+                            $currentType = $params['call_type'] ?? '';
+
+                            if ($key === 'missed') {
+                                // An existing non-missed type can overlap only through missed status.
+                                if ($currentType !== '' && $currentType !== 'missed') {
+                                    $params['status'] = 'missed';
+                                } else {
+                                    $params['call_type'] = 'missed';
+                                }
+                            } elseif ($key === 'dialed') {
+                                // Dialed records in the missed filter must have missed status.
+                                if ($currentType === 'missed') {
+                                    $params['status'] = 'missed';
+                                }
+                                $params['call_type'] = 'dialed';
                             } elseif (!in_array($key, ['total', 'renewed'], true)) {
                                 $params['status'] = $key;
                             }
+
+                            $cardCount = $section['counts'][$key] ?? 0;
+                            $cardUrl = $key === 'renewed'
+                                ? route('renewal-call-history.renewed', array_merge($params, ['from_call_history' => 1]))
+                                : route('renewal-call-history.index', $params) . '#renewal-call-list';
                         @endphp
 
-                        <a class="rch-card" href="{{ $key === 'renewed'
-                            ? route('renewal-call-history.renewed', $cardFilters)
-                            : route('renewal-call-history.index', $params) . '#renewal-call-list' }}">
+                        <a class="rch-card"
+                            @if($cardCount > 0 || in_array($key, ['total', 'renewed'], true))
+                                href="{{ $cardUrl }}"
+                            @else
+                                aria-disabled="true"
+                            @endif>
                             <div>
                                 <span class="rch-card-label">
                                     {{ $section['range'] === 'today' ? 'Today' : 'Total' }} {{ $name }}
+                                    @if($key === 'renewed' && $section['range'] !== 'all')
+                                        (by call date)
+                                    @endif
                                 </span>
                                 <strong class="rch-count">
-                                    {{ number_format($section['counts'][$key] ?? 0) }}
+                                    {{ number_format($cardCount) }}
                                 </strong>
                             </div>
                             <span class="rch-card-icon rch-{{ $cardColor }}">
