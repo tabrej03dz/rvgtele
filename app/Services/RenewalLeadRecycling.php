@@ -66,7 +66,7 @@ class RenewalLeadRecycling
             $lead->demo_activity_at = null;
             $lead->release_at = now()->addDays(7);
 
-            if (!$lead->is_renewed && $this->everyoneRefused($lead)) {
+            if (!$lead->is_renewed) {
                 $this->returnToPool($lead, true);
 
                 return;
