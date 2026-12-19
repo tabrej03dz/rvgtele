@@ -78,13 +78,13 @@
     ];
 
     if (!$withoutLead) {
-        $overviewCards[] = [
+        array_splice($overviewCards, 1, 0, [[
             'key' => 'not_interested_after_demo',
             'label' => 'Not Interested After Demo',
             'status' => 'not_interested_after_demo',
             'color' => 'red',
             'icon' => 'ban',
-        ];
+        ]]);
     }
 
     $overviewCards[] = ['key' => 'missed', 'label' => 'Missed Calls', 'status' => null, 'color' => 'red', 'icon' => 'phone-missed'];
