@@ -23,6 +23,7 @@
         'no_answer' => 'Not Answered',
         'demo_sent' => 'Demo Sent',
         'not_interested' => 'Not Interested',
+        'not_interested_after_demo' => 'Not Interested After Demo',
         'busy' => 'Busy',
         'missed' => 'Missed',
         'rejected' => 'Rejected',
@@ -75,6 +76,16 @@
             'icon' => 'ban',
         ],
     ];
+
+    if (!$withoutLead) {
+        $overviewCards[] = [
+            'key' => 'not_interested_after_demo',
+            'label' => 'Not Interested After Demo',
+            'status' => 'not_interested_after_demo',
+            'color' => 'red',
+            'icon' => 'ban',
+        ];
+    }
 
     $overviewCards[] = ['key' => 'missed', 'label' => 'Missed Calls', 'status' => null, 'color' => 'red', 'icon' => 'phone-missed'];
 
@@ -700,6 +711,9 @@
     .cr-history-entry audio { width: min(100%, 420px); height: 36px; display:block; margin-top:6px; }
     @media(min-width:1001px) {
         .calling-report .cr-cards-with-sales { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+        .calling-report .cr-cards-with-after-demo {
+            grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+        }
     }
 
     @media(max-width:1000px){ .calling-report .cr-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } .calling-report .cr-cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
@@ -829,7 +843,11 @@
                 $sectionCards = $showSectionSalesCard ? [...$overviewCards, $salesCard] : $overviewCards;
             @endphp
 
-            <div @class(['cr-cards', 'cr-cards-with-sales' => $showSectionSalesCard])>
+            <div @class([
+                'cr-cards',
+                'cr-cards-with-sales' => $showSectionSalesCard,
+                'cr-cards-with-after-demo' => !$withoutLead,
+            ])>
 
                 @foreach($sectionCards as $card)
 
@@ -866,7 +884,7 @@
 
                     @endphp
 
-                    <a @if($cardCount > 0 || in_array($card['key'], ['total', 'sales'], true))
+                    <a @if($cardCount > 0 || in_array($card['key'], ['total', 'sales', 'not_interested_after_demo'], true))
                             href="{{ $cardUrl }}"
                         @else
                             aria-disabled="true"
@@ -882,6 +900,8 @@
                                 {{ $card['label'] }}
                                 @if($card['key'] === 'sales' && $section['range'] !== 'all')
                                     (by call date)
+                                @elseif($card['key'] === 'not_interested_after_demo')
+                                    (Leads)
                                 @endif
 
                             </span>
@@ -1314,7 +1334,11 @@
 
                 <h2 class="cr-panel-title">
 
-                    {{ $withoutLead ? 'Calls Without Lead' : 'Leads With Call History' }}
+                    {{ $withoutLead
+                        ? 'Calls Without Lead'
+                        : ($selectedStatus === 'not_interested_after_demo'
+                            ? 'Not Interested After Demo'
+                            : 'Leads With Call History') }}
 
                 </h2>
 
@@ -1513,6 +1537,12 @@
                             $canMarkSale = $canEditLead && !$lead->status?->is_converted;
 
                             $callStatus = (string) $call->call_status;
+                            $normalizedCallStatus = str_replace([' ', '-'], '_', strtolower(trim($callStatus)));
+                            if (in_array($normalizedCallStatus, ['demo_sent', 'demo_send'], true)) {
+                                $callStatus = 'demo_sent';
+                            } elseif ($normalizedCallStatus === 'not_interested') {
+                                $callStatus = 'not_interested';
+                            }
 
                             $latestCallType = $call->lead_id
                                 ? $call->latest_call_type

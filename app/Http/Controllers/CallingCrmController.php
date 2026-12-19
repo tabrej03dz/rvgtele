@@ -24,6 +24,9 @@ class CallingCrmController extends Controller
 
     private const MAX_PER_PAGE = 2000;
 
+    // This is a virtual report filter, not a value stored in call_histories.
+    private const NOT_INTERESTED_AFTER_DEMO = 'not_interested_after_demo';
+
     private const NOT_ANSWERED_STATUSES = [
         'not_answered',
         'not_answer',
@@ -74,6 +77,12 @@ class CallingCrmController extends Controller
         $selectedStatus = $this->normalizeStatus(
             $filters['status'] ?? null
         );
+
+        // This report requires a linked lead, so it is not offered for unlinked calls.
+        if ($withoutLead && $selectedStatus === self::NOT_INTERESTED_AFTER_DEMO) {
+            unset($filters['status']);
+            $selectedStatus = null;
+        }
 
         $dateRange = $filters['date_range'] ?? 'all';
 
@@ -236,6 +245,7 @@ class CallingCrmController extends Controller
             ->pluck('call_status')
             ->map(fn ($status) => $this->normalizeStatus((string) $status))
             ->push($selectedStatus)
+            ->when(!$withoutLead, fn (Collection $statuses) => $statuses->push(self::NOT_INTERESTED_AFTER_DEMO))
             ->filter(fn ($status) => $status !== null && $status !== '')
             ->unique()
             ->sort()
@@ -310,6 +320,19 @@ class CallingCrmController extends Controller
             );
             $todayOverview = $this->overview($this->countCallsByStatus(clone $todayQuery));
             $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
+        }
+
+        // Count unique lead IDs, not the number of refusal calls. The table
+        // uses one row per lead too, so the new card and its results agree.
+        // The selected date range applies to the refusal, not the earlier demo.
+        if (!$withoutLead) {
+            $filteredOverview[self::NOT_INTERESTED_AFTER_DEMO] =
+                $this->countNotInterestedAfterDemo(clone $query);
+
+            if ($showTodayOverview) {
+                $todayOverview[self::NOT_INTERESTED_AFTER_DEMO] =
+                    $this->countNotInterestedAfterDemo(clone $todayQuery);
+            }
         }
 
         if ($showSalesCard) {
@@ -1164,6 +1187,18 @@ class CallingCrmController extends Controller
         ?string $status
     ): ?string {
 
+        if ($status !== null) {
+            $normalized = str_replace([' ', '-'], '_', strtolower(trim($status)));
+
+            if (in_array($normalized, ['demo_sent', 'demo_send'], true)) {
+                return 'demo_sent';
+            }
+
+            if ($normalized === 'not_interested') {
+                return 'not_interested';
+            }
+        }
+
         return in_array(
             $status,
             self::NOT_ANSWERED_STATUSES,
@@ -1171,6 +1206,63 @@ class CallingCrmController extends Controller
         )
             ? 'not_answered'
             : $status;
+    }
+
+    /**
+     * Normalize only internal SQL column names; status values are bound below.
+     */
+    private function normalizedStatusSql(string $column): string
+    {
+        return "LOWER(REPLACE(REPLACE(TRIM(COALESCE({$column}, '')), ' ', '_'), '-', '_'))";
+    }
+
+    /**
+     * Match a Not Interested call only if the SAME lead already had a demo.
+     * Other filters apply to the outer refusal, not the historical demo:
+     * a demo sent yesterday (even by another employee) can qualify today.
+     */
+    private function scopeNotInterestedAfterDemo(Builder $query): void
+    {
+        $refusalTime = 'COALESCE(call_histories.call_at, call_histories.created_at)';
+        $demoTime = 'COALESCE(demo_history.call_at, demo_history.created_at)';
+
+        $query->whereNotNull('call_histories.lead_id')
+            ->whereRaw($this->normalizedStatusSql('call_histories.call_status') . ' = ?', ['not_interested'])
+            ->where(function (Builder $calls) use ($refusalTime, $demoTime): void {
+                $calls->whereExists(function ($demo) use ($refusalTime, $demoTime): void {
+                    $demo->selectRaw('1')
+                        ->from('call_histories as demo_history')
+                        ->whereColumn('demo_history.lead_id', 'call_histories.lead_id')
+                        ->whereRaw(
+                            $this->normalizedStatusSql('demo_history.call_status') . ' IN (?, ?)',
+                            ['demo_sent', 'demo_send']
+                        )
+                        ->where(function ($order) use ($refusalTime, $demoTime): void {
+                            $order->whereRaw("{$demoTime} < {$refusalTime}")
+                                ->orWhere(function ($sameTime) use ($refusalTime, $demoTime): void {
+                                    $sameTime->whereRaw("{$demoTime} = {$refusalTime}")
+                                        ->whereColumn('demo_history.id', '<', 'call_histories.id');
+                                });
+                        });
+                })
+                // The web CRM also records the first manually sent demo
+                // in leads.demo_sent_at. A timestamp must precede the refusal;
+                // a bare demo_send flag is insufficient to establish order.
+                ->orWhereHas('lead', function (Builder $lead) use ($refusalTime): void {
+                    $lead->withTrashed()
+                        ->whereNotNull('leads.demo_sent_at')
+                        ->whereRaw("leads.demo_sent_at < {$refusalTime}");
+                });
+            });
+    }
+
+    private function countNotInterestedAfterDemo(Builder $query): int
+    {
+        $this->scopeNotInterestedAfterDemo($query);
+
+        return $query->reorder()
+            ->distinct()
+            ->count('call_histories.lead_id');
     }
 
     private function applyStatus(
@@ -1185,6 +1277,24 @@ class CallingCrmController extends Controller
 
         $column = $query->getModel()
             ->qualifyColumn('call_status');
+
+        if ($status === self::NOT_INTERESTED_AFTER_DEMO) {
+            $this->scopeNotInterestedAfterDemo($query);
+            return;
+        }
+
+        if ($status === 'not_interested') {
+            $query->whereRaw($this->normalizedStatusSql($column) . ' = ?', ['not_interested']);
+            return;
+        }
+
+        if ($status === 'demo_sent') {
+            $query->whereRaw(
+                $this->normalizedStatusSql($column) . ' IN (?, ?)',
+                ['demo_sent', 'demo_send']
+            );
+            return;
+        }
 
         if ($status === 'not_answered') {
 
@@ -1281,10 +1391,9 @@ class CallingCrmController extends Controller
 
         return [
 
-            'demo_sent' => (int) $counts->get(
-                'demo_sent',
-                0
-            ),
+            'demo_sent' => (int) $counts
+                ->filter(fn ($count, $status) => $this->normalizeStatus((string) $status) === 'demo_sent')
+                ->sum(),
 
             'total' => (int) $counts->sum(),
 
@@ -1292,10 +1401,9 @@ class CallingCrmController extends Controller
                 ->only(self::NOT_ANSWERED_STATUSES)
                 ->sum(),
 
-            'not_interested' => (int) $counts->get(
-                'not_interested',
-                0
-            ),
+            'not_interested' => (int) $counts
+                ->filter(fn ($count, $status) => $this->normalizeStatus((string) $status) === 'not_interested')
+                ->sum(),
 
         ];
     }

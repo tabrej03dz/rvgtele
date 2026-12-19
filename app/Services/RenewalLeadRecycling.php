@@ -68,7 +68,6 @@ class RenewalLeadRecycling
 
             if (!$lead->is_renewed) {
                 $this->returnToPool($lead, true);
-
                 return;
             }
         } elseif ($status === 'demo_sent') {
