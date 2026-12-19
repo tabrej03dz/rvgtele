@@ -24,6 +24,7 @@
         'demo_sent' => 'Demo Sent',
         'not_interested' => 'Not Interested',
         'not_interested_after_demo' => 'Not Interested After Demo',
+        'manual_status' => 'Manual Status Update',
         'busy' => 'Busy',
         'missed' => 'Missed',
         'rejected' => 'Rejected',
@@ -472,6 +473,23 @@
 
     .calling-report .cr-button:hover {
         background: #f1f5f9;
+    }
+
+    .calling-report .cr-button.cr-not-interested {
+        background: #dc2626;
+        color: #fff;
+        border-color: #b91c1c;
+    }
+
+    .calling-report .cr-button.cr-not-interested:hover {
+        background: #b91c1c;
+    }
+
+    .calling-report .cr-button.cr-not-interested:disabled {
+        background: #fee2e2;
+        color: #991b1b;
+        border-color: #fecaca;
+        cursor: default;
     }
 
     .calling-report .cr-primary {
@@ -1433,6 +1451,14 @@
             <p class="cr-lead-error" role="alert">{{ $message }}</p>
         @enderror
 
+        @if(session('calling_crm_not_interested_success'))
+            <p class="cr-lead-success" role="status">{{ session('calling_crm_not_interested_success') }}</p>
+        @endif
+
+        @error('not_interested')
+            <p class="cr-lead-error" role="alert">{{ $message }}</p>
+        @enderror
+
         @if(session('call_history_delete_status'))
             <p class="cr-history-delete-toolbar" role="status">{{ session('call_history_delete_status') }}</p>
         @endif
@@ -1535,6 +1561,27 @@
                                 );
 
                             $canMarkSale = $canEditLead && !$lead->status?->is_converted;
+
+                            $canMarkNotInterested = $canShowLeadDetails
+                                && auth()->user()->is_active
+                                && auth()->user()->can('calling-crm.view')
+                                && auth()->user()->can('leads.update')
+                                && auth()->user()->canWorkOnLeads('normal')
+                                && !$lead->status?->is_converted
+                                && $lead->call_status !== \App\Models\Lead::SALE_CALL_STATUS
+                                && (
+                                    $isSuperAdmin
+                                    || (
+                                        (int) $lead->company_id === (int) auth()->user()->company_id
+                                        && (
+                                            auth()->user()->hasRole('admin')
+                                            || in_array((int) $lead->assigned_to, $visibleUserIds ?? [], true)
+                                        )
+                                    )
+                                );
+
+                            $alreadyNotInterested = $lead
+                                && str_replace([' ', '-'], '_', strtolower(trim((string) $lead->call_status))) === 'not_interested';
 
                             $callStatus = (string) $call->call_status;
                             $normalizedCallStatus = str_replace([' ', '-'], '_', strtolower(trim($callStatus)));
@@ -1701,7 +1748,11 @@
 
                             <td>
 
-                                @if($dialed)
+                                @if($call->call_type === 'manual_status')
+
+                                    <span class="cr-badge cr-red">Manual Update</span>
+
+                                @elseif($dialed)
 
                                     <span class="cr-badge cr-blue">
 
@@ -1725,7 +1776,7 @@
 
                                 @endif
 
-                                @if($call->call_type || $call->direction)
+                                @if($call->call_type !== 'manual_status' && ($call->call_type || $call->direction))
 
                                     <span class="cr-detail">
 
@@ -1875,6 +1926,22 @@
                                         <i data-lucide="chevron-down" class="cr-icon cr-history-chevron"></i>
 
                                     </button>
+
+                                    @if($canMarkNotInterested)
+                                        @if($alreadyNotInterested)
+                                            <button type="button" class="cr-button cr-not-interested" disabled
+                                                title="Already Not Interested" aria-label="Already Not Interested">NT</button>
+                                        @else
+                                            <form method="POST"
+                                                action="{{ route('calling-crm.leads.not-interested', ['lead' => $lead->id]) }}"
+                                                onsubmit="if (!confirm('Mark this lead as Not Interested?')) return false; this.querySelector('button[type=submit]').disabled = true;">
+                                                @csrf
+                                                @method('PATCH')
+                                                <button type="submit" class="cr-button cr-not-interested"
+                                                    title="Mark Not Interested" aria-label="Mark Not Interested">NT</button>
+                                            </form>
+                                        @endif
+                                    @endif
 
                                 </div>
 

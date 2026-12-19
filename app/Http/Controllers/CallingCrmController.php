@@ -305,6 +305,10 @@ class CallingCrmController extends Controller
         */
 
         $filteredOverview = $this->overview($this->countCallsByStatus(clone $query));
+        // Manual refusal outcomes count toward Not Interested, not phone calls.
+        $filteredOverview['total'] = (clone $query)
+            ->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status'])
+            ->count();
         $filteredOverview['missed'] = $this->missedCalls(clone $query)->count();
 
         // Preserve the original two overviews on the initial page only.
@@ -319,6 +323,9 @@ class CallingCrmController extends Controller
                 $today->addDay()->setTimezone($storageTimezone)
             );
             $todayOverview = $this->overview($this->countCallsByStatus(clone $todayQuery));
+            $todayOverview['total'] = (clone $todayQuery)
+                ->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status'])
+                ->count();
             $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
         }
 
@@ -383,6 +390,7 @@ class CallingCrmController extends Controller
                 $leadQuery->withTrashed()
                     ->withCount(['callHistories' => function ($calls) use ($user, $visibleUserIds) {
                         $this->scopeCallHistory($calls, $user, $visibleUserIds);
+                        $calls->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status']);
                     }])
                     ->with([
                         'leadCategory:id,name',
@@ -1006,6 +1014,75 @@ class CallingCrmController extends Controller
         return $query;
     }
 
+    /**
+     * Record a manual refusal without replacing or deleting prior call history.
+     */
+    public function markNotInterested(Request $request, int $lead)
+    {
+        $user = $request->user();
+
+        abort_unless(
+            $user->is_active
+                && $user->can('calling-crm.view')
+                && $user->can('leads.update')
+                && $user->canWorkOnLeads('normal'),
+            403
+        );
+
+        // The lead must be reachable through the caller's authorized report.
+        abort_unless($this->visibleHistory($request)->where('call_histories.lead_id', $lead)->exists(), 404);
+
+        $changed = DB::transaction(function () use ($user, $lead): bool {
+            // Lock the lead so repeated clicks cannot create duplicate outcomes.
+            $query = Lead::query();
+
+            if (!$user->hasRole('super_admin')) {
+                $query->where('company_id', $user->company_id);
+                if (!$user->hasRole('admin')) {
+                    $query->whereIn('assigned_to', $this->visibleUserIds($user));
+                }
+            }
+
+            $item = $query->lockForUpdate()->findOrFail($lead);
+
+            // Do not overwrite a sale, even when the report was opened earlier.
+            if ($item->status?->is_converted
+                || $item->call_status === Lead::SALE_CALL_STATUS) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'not_interested' => 'A sold lead cannot be marked Not Interested.',
+                ]);
+            }
+
+            if ($this->normalizeStatus($item->call_status) === 'not_interested') {
+                return false;
+            }
+
+            $item->update(['call_status' => 'not_interested']);
+
+            // Keep the earlier Demo Sent entry intact. This is a new manual
+            // outcome, not a fabricated dialed call or phone recording.
+            CallHistory::create([
+                'lead_id' => $item->id,
+                'user_id' => $user->id,
+                'mobile' => $item->mobile,
+                'direction' => null,
+                'call_type' => 'manual_status',
+                'call_status' => 'not_interested',
+                'call_at' => now(),
+                'call_duration' => null,
+                'recording' => null,
+                'remarks' => 'Marked Not Interested manually from Call History (no new phone call).',
+            ]);
+
+            return true;
+        }, 3);
+
+        return back()->with(
+            'calling_crm_not_interested_success',
+            $changed ? 'Lead marked Not Interested successfully.' : 'Lead is already marked Not Interested.'
+        );
+    }
+
     public function updateHot(Request $request, int $lead)
     {
         $user = $request->user();
@@ -1429,6 +1506,7 @@ class CallingCrmController extends Controller
             ->select('assigned_to');
 
         $recentCallerIds = CallHistory::query()
+            ->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status'])
             ->whereNotNull('user_id')
             ->select('user_id');
 
@@ -1465,6 +1543,7 @@ class CallingCrmController extends Controller
         }
 
         $lastCalls = CallHistory::query()
+            ->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status'])
 
             ->whereIn(
                 'user_id',

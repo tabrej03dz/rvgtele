@@ -89,7 +89,7 @@ class DashboardController extends Controller
                 $this->inactiveCallerCandidates(
                     (clone $normalPeople)->where('users.lead_work_type', 'normal'),
                     $normalLeads,
-                    $normalCalls,
+                    (clone $normalCalls)->whereRaw("COALESCE(call_type, '') <> ?", ['manual_status']),
                     $now
                 )
             );
@@ -212,10 +212,13 @@ class DashboardController extends Controller
             ? 'call_type IN (?, ?)'
             : "mobile IS NOT NULL AND mobile <> '' AND direction IN (?, ?)";
         $dialedValues = $renewal ? ['dialed', 'dial'] : ['incoming', 'outgoing'];
+        $totalExpression = $renewal
+            ? 'COUNT(*)'
+            : "COALESCE(SUM(CASE WHEN COALESCE(call_type, '') <> 'manual_status' THEN 1 ELSE 0 END), 0)";
 
         $totals = $calls->whereRaw('COALESCE(call_at, created_at) >= ?', [$start])
             ->whereRaw('COALESCE(call_at, created_at) < ?', [$end])
-            ->selectRaw('COUNT(*) AS total')
+            ->selectRaw("{$totalExpression} AS total")
             ->selectRaw("SUM(CASE WHEN {$dialedCondition} THEN 1 ELSE 0 END) AS dialed", $dialedValues)
             ->selectRaw('SUM(CASE WHEN call_status = ? THEN 1 ELSE 0 END) AS demos', ['demo_sent'])
             ->selectRaw('SUM(CASE WHEN call_status = ? THEN 1 ELSE 0 END) AS not_interested', ['not_interested'])

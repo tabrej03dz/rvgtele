@@ -235,6 +235,11 @@ Route::prefix('renewal-web-reminders')
         ->middleware('permission:leads.update')
         ->name('calling-crm.leads.sale');
 
+    Route::patch('calling-crm/leads/{lead}/not-interested', [CallingCrmController::class, 'markNotInterested'])
+        ->whereNumber('lead')
+        ->middleware('permission:leads.update')
+        ->name('calling-crm.leads.not-interested');
+
 
     Route::patch('calling-crm/leads/{lead}/undo-sale', [LeadController::class, 'unmarkAsSale'])
     ->whereNumber('lead')
