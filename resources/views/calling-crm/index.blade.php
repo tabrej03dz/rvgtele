@@ -737,6 +737,178 @@
     @media(max-width:1000px){ .calling-report .cr-filters { grid-template-columns:repeat(3,minmax(0,1fr)); } .calling-report .cr-cards { grid-template-columns:repeat(3,minmax(0,1fr)); } }
     @media(max-width:540px){ .calling-report .cr-filters,.calling-report .cr-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
+
+    /* Expanded Call History and Feedback — isolated from Lead Details */
+    .calling-report .cr-history-row > .cr-call-history-cell {
+        padding: 10px 12px;
+        background: #fff8d9;
+        vertical-align: top;
+    }
+
+    .calling-report .cr-call-history-panel {
+        border-left: 3px solid #e9ad28;
+        padding: 8px 10px 10px;
+        color: #171717;
+        font-size: 12px;
+        line-height: 1.45;
+        white-space: normal;
+        container-type: inline-size;
+    }
+
+    .calling-report .cr-call-history-panel .cr-inline-head {
+        margin-bottom: 6px;
+        align-items: flex-start;
+    }
+
+    .calling-report .cr-call-history-title {
+        display: block;
+        font-size: 14px;
+        font-weight: 750;
+        color: #151515;
+    }
+
+    .calling-report .cr-call-history-panel .cr-detail {
+        color: #555;
+        font-size: 11px;
+        overflow-wrap: anywhere;
+    }
+
+    .calling-report .cr-call-history-panel [data-history-close] {
+        flex-shrink: 0;
+        background: #fffdf6;
+        border: 1px solid #eadfb8;
+        color: #1f2937;
+    }
+
+    .calling-report .cr-call-history-panel [data-history-body] {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        align-items: stretch;
+    }
+
+    .calling-report .cr-call-history-panel [data-followups-body] {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry {
+        min-width: 0;
+        margin: 0;
+        padding: 8px;
+        border: 1px solid #e8cf80;
+        border-radius: 7px;
+        background: #fffdf7;
+        color: #171717;
+        overflow-wrap: anywhere;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry-title {
+        display: flex;
+        align-items: flex-start;
+        gap: 5px;
+        margin-bottom: 4px;
+        line-height: 1.35;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry-title strong {
+        min-width: 0;
+        font-weight: 750;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-select {
+        flex: 0 0 auto;
+        margin: 1px 0 0;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-select input {
+        width: 13px;
+        height: 13px;
+        margin: 0;
+        cursor: pointer;
+        accent-color: #b7791f;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry p {
+        margin: 3px 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry .cr-history-remarks,
+    .calling-report .cr-call-history-panel .cr-history-entry .cr-feedback-note {
+        padding: 2px 5px;
+        border-radius: 4px;
+        background: #fce0ef;
+        color: #171717;
+        line-height: 1.45;
+    }
+
+    .calling-report .cr-call-history-panel .cr-feedback-note {
+        width: fit-content;
+        max-width: 100%;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry audio {
+        display: block;
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        height: 36px;
+        margin: 5px 0 3px;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry a {
+        display: inline-block;
+        color: #17202c;
+        font-size: 11px;
+        text-decoration: none;
+    }
+
+    .calling-report .cr-call-history-panel .cr-history-entry a:hover {
+        text-decoration: underline;
+    }
+
+    .calling-report .cr-call-history-panel .cr-followups {
+        margin-top: 16px;
+        padding-top: 10px;
+        border-top: 1px solid #efe0ae;
+    }
+
+    .calling-report .cr-call-history-panel .cr-feedback-title {
+        font-size: 12px;
+        font-weight: 750;
+        color: #151515;
+    }
+
+    .calling-report .cr-call-history-panel [data-history-more],
+    .calling-report .cr-call-history-panel [data-followups-more] {
+        margin-top: 8px;
+    }
+
+    .calling-report .cr-call-history-panel .cr-audio-error,
+    .calling-report .cr-call-history-panel .cr-history-load-error,
+    .calling-report .cr-call-history-panel [data-followups-error] {
+        color: #b91c1c;
+    }
+
+    @container (max-width: 930px) {
+        .calling-report .cr-call-history-panel [data-history-body] {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
+
+    @container (max-width: 690px) {
+        .calling-report .cr-call-history-panel [data-history-body] {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    @container (max-width: 440px) {
+        .calling-report .cr-call-history-panel [data-history-body] {
+            grid-template-columns: minmax(0, 1fr);
+        }
+    }
+
 </style>
 
 
@@ -2023,17 +2195,20 @@
                             </tr>
                         @endif
                         <tr class="cr-history-row" id="cr-inline-history-{{ $call->id }}" hidden>
-                            <td colspan="10">
-                                <div class="cr-inline-history">
+                            <td colspan="10" class="cr-call-history-cell">
+                                <div class="cr-inline-history cr-call-history-panel">
                                     <div class="cr-inline-head">
-                                        <div><strong>Complete Call History</strong><div class="cr-detail">{{ $leadName }} · {{ $mobile }}</div></div>
+                                        <div>
+                                            <strong class="cr-call-history-title">Complete Call History</strong>
+                                            <div class="cr-detail">{{ $leadName }} · {{ $mobile }}</div>
+                                        </div>
                                         <button type="button" class="cr-button" data-history-close>Hide History ▲</button>
                                     </div>
                                     <div class="cr-inline-body" data-history-body aria-live="polite"></div>
                                     <button type="button" class="cr-button" data-history-more hidden>Load older calls</button>
                                     @if($call->lead_id)
                                         <section class="cr-followups" data-history-followups>
-                                            <div class="cr-inline-head"><strong>FeedBacks</strong></div>
+                                            <div class="cr-inline-head"><strong class="cr-feedback-title">Feedbacks</strong></div>
                                             <div class="cr-inline-body" data-followups-body aria-live="polite"></div>
                                             <button type="button" class="cr-button" data-followups-more hidden>Load older Feedbacks</button>
                                         </section>
@@ -2366,6 +2541,9 @@ document.addEventListener('DOMContentLoaded', function () {
             for (const call of data.data) {
                 const entry = document.createElement('article'); entry.className = 'cr-history-entry';
                 const status = call.type === 'missed' ? 'MISSED CALL' : (call.status || '—').replaceAll('_',' ').toUpperCase();
+                const title = document.createElement('div');
+                title.className = 'cr-history-entry-title';
+                entry.appendChild(title);
                 if (showInlineHistoryCheckboxes) {
                     const label = document.createElement('label');
                     label.className = 'cr-history-select';
@@ -2376,13 +2554,13 @@ document.addEventListener('DOMContentLoaded', function () {
                     checkbox.setAttribute('form', deleteHistoryForm.id);
                     checkbox.setAttribute('aria-label', 'Select call ' + call.id + ' for deletion');
                     label.appendChild(checkbox);
-                    entry.appendChild(label);
+                    title.appendChild(label);
                 }
-                line(entry, status + ' · ' + (call.date || '—'), 'strong');
+                line(title, status + ' - ' + (call.date || '—'), 'strong');
                 const sec = call.duration == null ? null : Math.max(0, Number(call.duration) || 0);
                 const duration = sec === null ? '—' : [Math.floor(sec/3600), Math.floor(sec%3600/60), sec%60].map(n => String(n).padStart(2,'0')).join(':');
                 line(entry, 'Employee: ' + call.employee + ' | Type: ' + (call.type || call.direction || 'CRM') + ' | Duration: ' + duration);
-                line(entry, 'Remarks: ' + (call.remarks || 'No remarks'));
+                line(entry, 'Remarks: ' + (call.remarks || 'No remarks')).className = 'cr-history-remarks';
                 if (call.recording_url) {
                     const audio = document.createElement('audio'); audio.controls = true; audio.preload = 'none'; audio.src = call.recording_url;
                     audio.addEventListener('play', () => document.querySelectorAll('.cr-inline-history audio').forEach(other => {if(other !== audio) other.pause();}));
@@ -2429,11 +2607,11 @@ document.addEventListener('DOMContentLoaded', function () {
                 const entry = document.createElement('article');
                 entry.className = 'cr-history-entry';
                 const status = (followUp.status || '—').replaceAll('_', ' ').toUpperCase();
-                line(entry, status + ' · ' + (followUp.created_at || '—'), 'strong');
+                line(entry, status + ' - ' + (followUp.created_at || '—'), 'strong');
                 if (followUp.created_by) line(entry, 'Added by: ' + followUp.created_by);
                 if (followUp.assigned_to) line(entry, 'Assigned to: ' + followUp.assigned_to);
                 if (followUp.scheduled_at) line(entry, 'Scheduled: ' + followUp.scheduled_at + ' IST');
-                line(entry, followUp.notes || '—');
+                line(entry, followUp.notes || '—').className = 'cr-feedback-note';
                 state.body.appendChild(entry);
             }
 
