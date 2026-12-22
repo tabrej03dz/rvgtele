@@ -6,6 +6,11 @@
 
 @php
 
+    // Load current assignees in one batch for the paginated lead history.
+    if (!$withoutLead) {
+        $histories->getCollection()->loadMissing('lead.assignedUser:id,name');
+    }
+
     $dateRanges = [
         'all' => 'All Time',
         'today' => 'Today',
@@ -1669,7 +1674,7 @@
 
 
 
-                        <th>Employee</th>
+                        <th>{{ $withoutLead ? 'Employee' : 'Assigned User' }}</th>
 
                         <th>Call Source</th>
 
@@ -1708,8 +1713,18 @@
                                         : 'Without Lead'
                                 );
 
+                            // Preserve the actual caller for individual call history / feedback.
                             $employeeName = $employee?->name
                                 ?: 'Unknown User';
+
+                            // In the lead list show the current assignment, not the last caller.
+                            // Calls without a lead still show their actual calling employee.
+                            $displayEmployeeName = $withoutLead
+                                ? $employeeName
+                                : ($lead?->assignedUser?->name ?: 'Unassigned');
+                            $displayEmployeeId = $withoutLead
+                                ? $call->user_id
+                                : $lead?->assigned_to;
 
                             $mobile = $call->mobile
                                 ?: $lead?->mobile;
@@ -1878,7 +1893,7 @@
                             </td>
 
 
-                            {{-- Actual Calling Employee --}}
+                            {{-- Current Assigned User (actual caller for Without Lead) --}}
 
                             <td>
 
@@ -1886,7 +1901,7 @@
 
                                     <span class="cr-avatar cr-user-avatar">
 
-                                        {{ mb_strtoupper(mb_substr($employeeName, 0, 1)) }}
+                                        {{ mb_strtoupper(mb_substr($displayEmployeeName, 0, 1)) }}
 
                                     </span>
 
@@ -1894,13 +1909,13 @@
 
                                         <strong class="cr-name">
 
-                                            {{ $employeeName }}
+                                            {{ $displayEmployeeName }}
 
                                         </strong>
 
                                         <span class="cr-detail">
 
-                                            User ID: {{ $call->user_id ?? '—' }}
+                                            {{ $withoutLead ? 'User ID' : 'Assigned User ID' }}: {{ $displayEmployeeId ?? '—' }}
 
                                         </span>
 
