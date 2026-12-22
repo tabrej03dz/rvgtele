@@ -339,7 +339,6 @@ Route::prefix('renewal-web-reminders')
             '/calling-crm/simple-leads/assign',
             [SimpleLeadController::class, 'assign']
         )
-            ->middleware('permission:leads.assign')
             ->name('simple-leads.assign');
 
         Route::post(

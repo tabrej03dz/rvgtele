@@ -1077,7 +1077,7 @@
 
                     <!-- ASSIGN -->
 
-                    @if($canManageCompanyLeads && auth()->user()->can('leads.assign'))
+                    @if(auth()->user()->can('leads.view'))
                         <select
                             name="assigned_to"
                             id="sl-assign-employee"

@@ -42,13 +42,15 @@ class SimpleLeadController extends Controller
     public function index(Request $request)
     {
         $user = $request->user();
-        $canManageCompanyLeads = $user->hasAnyRole(['super_admin', 'admin']) || $user->can('leads.assign');
+        $canManageCompanyLeads = $user->hasAnyRole([
+            'super_admin',
+            'admin',
+        ]);
 
         // Sales executives may view their own assigned leads with leads.view.
         // Do not change the admin-only authorization used by write actions.
         abort_unless(
-            $user->can('leads.view')
-                && ($canManageCompanyLeads || $user->hasRole('sales_executive')),
+            $canManageCompanyLeads || $user->can('leads.view'),
             403
         );
 
@@ -130,17 +132,27 @@ class SimpleLeadController extends Controller
          |-----------------------------------------
          | EMPLOYEE FILTER
          |-----------------------------------------
-         */
+        */
 
         $employee = $filters['employee'] ?? '';
 
-        if ($employee === 'unassigned') {
-            $query->whereNull('assigned_to');
-        } elseif ($employee !== '') {
-            $query->where(
-                'assigned_to',
-                (int) $employee
-            );
+        if ($canManageCompanyLeads) {
+
+            if ($employee === 'unassigned') {
+                $query->whereNull('assigned_to');
+
+            } elseif ($employee !== '') {
+                $query->where(
+                    'assigned_to',
+                    (int) $employee
+                );
+            }
+
+        } else {
+
+            // Employees can only see their own assigned leads.
+            $query->where('assigned_to', $user->id);
+
         }
 
         /*
@@ -240,7 +252,6 @@ class SimpleLeadController extends Controller
 
         $employees = User::query()
             ->where('company_id', $companyId)
-            ->when(!$canManageCompanyLeads, fn ($q) => $q->whereKey($user->id))
             ->where('is_active', true)
             ->where(User::leadWorkFilter('normal'))
             ->orderBy('name')
@@ -435,9 +446,110 @@ class SimpleLeadController extends Controller
      |=============================================
      */
 
+    // public function assign(Request $request)
+    // {
+    //     $companyId = $this->companyId($request);
+
+    //     $validated = $request->validate([
+    //         'lead_ids' => [
+    //             'required',
+    //             'array',
+    //             'min:1',
+    //             'max:1000',
+    //         ],
+    //         'lead_ids.*' => [
+    //             'required',
+    //             'integer',
+    //             'distinct',
+    //             Rule::exists('leads', 'id')
+    //                 ->where('company_id', $companyId)
+    //                 ->whereNull('deleted_at'),
+    //         ],
+    //         'assigned_to' => [
+    //             'required',
+    //             'integer',
+    //             Rule::exists('users', 'id')
+    //                 ->where('company_id', $companyId)
+    //                 ->where('is_active', true)
+    //                 ->where(User::leadWorkFilter('normal')),
+    //         ],
+    //     ]);
+
+    //     $count = DB::transaction(
+    //         function () use (
+    //             $validated,
+    //             $companyId,
+    //             $request
+    //         ) {
+    //             $leads = Lead::query()
+    //                 ->where('company_id', $companyId)
+    //                 ->whereIn(
+    //                     'id',
+    //                     $validated['lead_ids']
+    //                 )
+    //                 ->orderBy('id')
+    //                 ->lockForUpdate()
+    //                 ->get();
+
+    //             foreach ($leads as $lead) {
+    //                 $previousUserId = $lead->assigned_to;
+
+    //                 $callStatus = str_replace(
+    //                     [' ', '-'],
+    //                     '_',
+    //                     DistributionValue::text($lead->call_status)
+    //                 );
+
+    //                 $lead->assigned_to = $validated['assigned_to'];
+
+    //                 if ($callStatus !== 'not_interested') {
+    //                     $lead->call_status = 'pending';
+    //                 }
+
+    //                 $lead->save();
+
+    //                 LeadAssignment::create([
+    //                     'company_id' => $companyId,
+    //                     'lead_id' => $lead->id,
+    //                     'previous_user_id' =>
+    //                         $previousUserId,
+    //                     'new_user_id' =>
+    //                         $validated['assigned_to'],
+    //                     'assigned_by' =>
+    //                         $request->user()->id,
+    //                     'reason' =>
+    //                         'Assigned from Simple Leads.',
+    //                     'assigned_at' => now(),
+    //                 ]);
+    //             }
+
+    //             return $leads->count();
+    //         }
+    //     );
+
+    //     return back()->with(
+    //         'success',
+    //         "{$count} leads assigned."
+    //     );
+    // }
+
+
     public function assign(Request $request)
     {
-        $companyId = $this->companyId($request);
+        $user = $request->user();
+
+        $companyId = (int) $user->company_id;
+
+        abort_unless(
+            $companyId > 0,
+            403,
+            'Please select a company workspace first.'
+        );
+
+        $isAdmin = $user->hasAnyRole([
+            'super_admin',
+            'admin',
+        ]);
 
         $validated = $request->validate([
             'lead_ids' => [
@@ -446,6 +558,7 @@ class SimpleLeadController extends Controller
                 'min:1',
                 'max:1000',
             ],
+
             'lead_ids.*' => [
                 'required',
                 'integer',
@@ -454,6 +567,7 @@ class SimpleLeadController extends Controller
                     ->where('company_id', $companyId)
                     ->whereNull('deleted_at'),
             ],
+
             'assigned_to' => [
                 'required',
                 'integer',
@@ -464,63 +578,80 @@ class SimpleLeadController extends Controller
             ],
         ]);
 
-        $count = DB::transaction(
-            function () use (
-                $validated,
-                $companyId,
-                $request
-            ) {
-                $leads = Lead::query()
-                    ->where('company_id', $companyId)
-                    ->whereIn(
-                        'id',
-                        $validated['lead_ids']
-                    )
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get();
+        $count = DB::transaction(function () use (
+            $validated,
+            $companyId,
+            $request,
+            $isAdmin
+        ) {
 
-                foreach ($leads as $lead) {
-                    $previousUserId = $lead->assigned_to;
+            $leads = Lead::query()
+                ->where('company_id', $companyId)
+                ->whereIn('id', $validated['lead_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
 
-                    $callStatus = str_replace(
-                        [' ', '-'],
-                        '_',
-                        DistributionValue::text($lead->call_status)
-                    );
+            // Verify that every requested lead was retrieved.
+            abort_unless(
+                $leads->count() === count($validated['lead_ids']),
+                422,
+                'Some selected leads are unavailable.'
+            );
 
-                    $lead->assigned_to = $validated['assigned_to'];
+            // Non-admin users can assign only their own leads.
+            if (!$isAdmin) {
 
-                    if ($callStatus !== 'not_interested') {
-                        $lead->call_status = 'pending';
-                    }
+                $ownsAllLeads = $leads->every(
+                    fn ($lead) =>
+                        (int) $lead->assigned_to === (int) $user->id
+                );
 
-                    $lead->save();
+                abort_unless(
+                    $ownsAllLeads,
+                    403,
+                    'You can only assign your own leads.'
+                );
+            }
 
-                    LeadAssignment::create([
-                        'company_id' => $companyId,
-                        'lead_id' => $lead->id,
-                        'previous_user_id' =>
-                            $previousUserId,
-                        'new_user_id' =>
-                            $validated['assigned_to'],
-                        'assigned_by' =>
-                            $request->user()->id,
-                        'reason' =>
-                            'Assigned from Simple Leads.',
-                        'assigned_at' => now(),
-                    ]);
+            foreach ($leads as $lead) {
+
+                $previousUserId = $lead->assigned_to;
+
+                $callStatus = str_replace(
+                    [' ', '-'],
+                    '_',
+                    DistributionValue::text($lead->call_status)
+                );
+
+                $lead->assigned_to = $validated['assigned_to'];
+
+                if ($callStatus !== 'not_interested') {
+                    $lead->call_status = 'pending';
                 }
 
-                return $leads->count();
+                $lead->save();
+
+                LeadAssignment::create([
+                    'company_id' => $companyId,
+                    'lead_id' => $lead->id,
+                    'previous_user_id' => $previousUserId,
+                    'new_user_id' => $validated['assigned_to'],
+                    'assigned_by' => $user->id,
+                    'reason' => 'Assigned from Simple Leads.',
+                    'assigned_at' => now(),
+                ]);
             }
-        );
+
+            return $leads->count();
+        });
 
         return back()->with(
             'success',
-            "{$count} leads assigned."
+            "{$count} leads assigned successfully."
         );
     }
+
 
     /*
      |=============================================
