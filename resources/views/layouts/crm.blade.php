@@ -690,6 +690,8 @@
                 </div>
             </div>
 
+            @include('layouts.calling-idle-toast')
+
 
             {{-- User --}}
 

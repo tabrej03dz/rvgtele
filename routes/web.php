@@ -446,6 +446,14 @@ Route::middleware(['auth', 'role:super_admin'])
         Route::post('/{file}/clear', 'clear')->name('clear');
     });
 
+
+    Route::get(
+        '/calling-idle-toast/status',
+        \App\Http\Controllers\CallingIdleToastController::class
+    )
+        ->middleware(['auth', 'verified', 'company.active', 'throttle:30,1'])
+        ->name('calling-idle-toast.status');
+        
 Route::middleware(['auth', 'verified', 'company.active', 'activitylog'])->group(function () {
     
     Route::get('/dashboard', [DashboardController::class, 'index'])
