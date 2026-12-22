@@ -572,7 +572,7 @@
             <p class="sl-kicker">Calling CRM</p>
             <h1>Simple Leads</h1>
             <p class="sl-sub">
-                Manage, filter and assign leads.
+                {{ $canManageCompanyLeads ? 'Manage, filter and assign leads.' : 'View and filter your assigned leads.' }}
             </p>
         </div>
 
@@ -621,7 +621,7 @@
     @endif
 
 
-    @can('leads.update')
+    @if($canManageCompanyLeads && auth()->user()->can('leads.update'))
     <section class="sl-card">
         <div class="sl-card-title">
             <h2>Mark as Sale by CSV</h2>
@@ -661,11 +661,11 @@
             </div>
         </form>
     </section>
-@endcan
+@endif
 
     <!-- UPLOAD -->
 
-    @can('leads.import')
+    @if($canManageCompanyLeads && auth()->user()->can('leads.import'))
         <section class="sl-card">
             <div class="sl-card-title">
                 <h2>Upload Leads</h2>
@@ -756,7 +756,7 @@
                 </p>
             </form>
         </section>
-    @endcan
+    @endif
 
 
 
@@ -772,15 +772,17 @@
                 href="{{ $allUrl }}"
                 class="sl-tab {{ !$unassignedTab ? 'active' : '' }}"
             >
-                All Leads
+                {{ $canManageCompanyLeads ? 'All Leads' : 'My Leads' }}
             </a>
 
+            @if($canManageCompanyLeads)
             <a
                 href="{{ $unassignedUrl }}"
                 class="sl-tab {{ $unassignedTab ? 'active' : '' }}"
             >
                 Unassigned Leads
             </a>
+            @endif
         </nav>
 
         <!-- FILTER FORM -->
@@ -867,7 +869,7 @@
                         class="sl-input"
                     >
                         <option value="">
-                            All Employees
+                            {{ $canManageCompanyLeads ? 'All Employees' : 'My Assigned Leads' }}
                         </option>
 
                         @foreach($employees as $employee)
@@ -1075,7 +1077,7 @@
 
                     <!-- ASSIGN -->
 
-                    @can('leads.assign')
+                    @if($canManageCompanyLeads && auth()->user()->can('leads.assign'))
                         <select
                             name="assigned_to"
                             id="sl-assign-employee"
@@ -1102,11 +1104,11 @@
                         >
                             Assign Selected
                         </button>
-                    @endcan
+                    @endif
 
                     <!-- DELETE -->
 
-                    @can('leads.delete')
+                    @if($canManageCompanyLeads && auth()->user()->can('leads.delete'))
                         <button
                             type="submit"
                             data-action="delete"
@@ -1116,7 +1118,7 @@
                         >
                             Delete Selected
                         </button>
-                    @endcan
+                    @endif
 
                 </div>
             </div>

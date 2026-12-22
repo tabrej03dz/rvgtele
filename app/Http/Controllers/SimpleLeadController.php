@@ -41,7 +41,19 @@ class SimpleLeadController extends Controller
 
     public function index(Request $request)
     {
-        $companyId = $this->companyId($request);
+        $user = $request->user();
+        $canManageCompanyLeads = $user->hasAnyRole(['super_admin', 'admin']);
+
+        // Sales executives may view their own assigned leads with leads.view.
+        // Do not change the admin-only authorization used by write actions.
+        abort_unless(
+            $user->can('leads.view')
+                && ($canManageCompanyLeads || $user->hasRole('sales_executive')),
+            403
+        );
+
+        $companyId = (int) $user->company_id;
+        abort_unless($companyId > 0, 403, 'Please select a company workspace first.');
 
         $filters = $request->validate([
             'search' => [
@@ -89,8 +101,12 @@ class SimpleLeadController extends Controller
          |-----------------------------------------
          */
 
-        $query = Lead::query()
-            ->where('company_id', $companyId);
+        // Reuse this scope for the list and all lead-derived filters.
+        $visibleLeads = Lead::query()
+            ->where('company_id', $companyId)
+            ->when(!$canManageCompanyLeads, fn ($q) => $q->where('assigned_to', $user->id));
+
+        $query = clone $visibleLeads;
 
         $search = trim(
             (string) ($filters['search'] ?? '')
@@ -224,6 +240,7 @@ class SimpleLeadController extends Controller
 
         $employees = User::query()
             ->where('company_id', $companyId)
+            ->when(!$canManageCompanyLeads, fn ($q) => $q->whereKey($user->id))
             ->where('is_active', true)
             ->where(User::leadWorkFilter('normal'))
             ->orderBy('name')
@@ -240,6 +257,9 @@ class SimpleLeadController extends Controller
                 $q->where('company_id', $companyId)
                     ->orWhereNull('company_id');
             })
+            ->when(!$canManageCompanyLeads, fn ($q) => $q->whereIn(
+                'id', (clone $visibleLeads)->whereNotNull('category_id')->select('category_id')
+            ))
             ->orderBy('name')
             ->get(['id', 'name']);
 
@@ -249,8 +269,7 @@ class SimpleLeadController extends Controller
          |-----------------------------------------
          */
 
-        $statuses = Lead::query()
-            ->where('company_id', $companyId)
+        $statuses = (clone $visibleLeads)
             ->whereNotNull('call_status')
             ->where('call_status', '!=', '')
             ->distinct()
@@ -264,8 +283,7 @@ class SimpleLeadController extends Controller
          |-----------------------------------------
          */
 
-        $states = Lead::query()
-            ->where('company_id', $companyId)
+        $states = (clone $visibleLeads)
             ->whereNotNull('state')
             ->whereRaw("TRIM(state) != ''")
             ->selectRaw('TRIM(state) AS state_name')
@@ -282,8 +300,7 @@ class SimpleLeadController extends Controller
          |-----------------------------------------
          */
 
-        $cityRows = Lead::query()
-            ->where('company_id', $companyId)
+        $cityRows = (clone $visibleLeads)
             ->whereNotNull('city')
             ->whereRaw("TRIM(city) != ''")
             ->selectRaw('TRIM(city) AS city_name')
@@ -305,6 +322,7 @@ class SimpleLeadController extends Controller
             'calling-crm.simple-leads',
             compact(
                 'leads',
+                'canManageCompanyLeads',
                 'employees',
                 'categories',
                 'statuses',
