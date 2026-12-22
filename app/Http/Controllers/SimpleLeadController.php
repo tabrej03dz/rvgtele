@@ -42,7 +42,7 @@ class SimpleLeadController extends Controller
     public function index(Request $request)
     {
         $user = $request->user();
-        $canManageCompanyLeads = $user->hasAnyRole(['super_admin', 'admin']);
+        $canManageCompanyLeads = $user->hasAnyRole(['super_admin', 'admin']) || $user->can('leads.assign');
 
         // Sales executives may view their own assigned leads with leads.view.
         // Do not change the admin-only authorization used by write actions.
