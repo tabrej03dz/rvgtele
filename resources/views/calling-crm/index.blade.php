@@ -914,6 +914,19 @@
         }
     }
 
+
+    /* Freeze the real table header while preserving horizontal scrolling. */
+    .calling-report .cr-scroll > .cr-table > thead {
+        position: relative;
+        z-index: 5;
+        transform: translateY(var(--history-header-offset, 0px));
+    }
+
+    .calling-report .cr-scroll > .cr-table > thead > tr > th {
+        background: #f8fafc;
+        box-shadow: inset 0 -1px 0 #e1e7ef;
+    }
+
 </style>
 
 
@@ -2810,6 +2823,71 @@ document.addEventListener('DOMContentLoaded', function () {
 
 });
 
+</script>
+
+
+
+<script>
+(() => {
+    const init = () => {
+        const table = document.querySelector('.calling-report .cr-scroll > .cr-table');
+        const head = table?.tHead;
+        if (!table || !head) return;
+
+        const topbar = document.querySelector('#crmMain > header');
+        const report = table.closest('.calling-report');
+        let pending = false;
+        let lastOffset = null;
+
+        const update = () => {
+            pending = false;
+
+            // The CRM header already stays at top:0; pin just below it.
+            const top = topbar
+                ? Math.max(0, topbar.getBoundingClientRect().bottom)
+                : 0;
+            const rect = table.getBoundingClientRect();
+            const headHeight = head.getBoundingClientRect().height;
+
+            // Keep the header in its own table and let it leave with the last row.
+            const maxOffset = Math.max(0, rect.height - headHeight);
+            const offset = Math.max(0, Math.min(top - rect.top, maxOffset));
+
+            if (offset !== lastOffset) {
+                head.style.setProperty('--history-header-offset', offset + 'px');
+                lastOffset = offset;
+            }
+        };
+
+        const schedule = () => {
+            if (pending) return;
+            pending = true;
+            window.requestAnimationFrame(update);
+        };
+
+        // Capture page and container scroll events (including horizontal scroll).
+        window.addEventListener('scroll', schedule, { passive: true, capture: true });
+        window.addEventListener('resize', schedule, { passive: true });
+        window.addEventListener('load', schedule, { once: true });
+
+        // Recalculate after expanded call histories, refreshes or sidebar resizing.
+        if (typeof ResizeObserver !== 'undefined') {
+            const observer = new ResizeObserver(schedule);
+            observer.observe(table);
+            observer.observe(head);
+            if (report) observer.observe(report);
+            if (topbar) observer.observe(topbar);
+        }
+
+        schedule();
+    };
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init, { once: true });
+    } else {
+        init();
+    }
+})();
 </script>
 
 @endsection
