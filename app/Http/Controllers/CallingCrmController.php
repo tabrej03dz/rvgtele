@@ -251,7 +251,7 @@ class CallingCrmController extends Controller
             ->sort()
             ->values();
 
-        // The table, export and cards all start from exactly the same filters.
+        // The table and export use all selected filters, including the active card.
         $query = clone $historyQuery;
         $this->applyReportFilters(
             $query, $filters, $withoutLead, $today, $reportTimezone, $storageTimezone
@@ -304,19 +304,27 @@ class CallingCrmController extends Controller
         |--------------------------------------------------------------------------
         */
 
-        $filteredOverview = $this->overview($this->countCallsByStatus(clone $query));
+        // The overview is independent of the currently selected status card.
+        // Keep the shared report filters and clear only the card-specific filters.
+        $overviewFilters = $this->overviewCardFilters($filters);
+        $overviewQuery = clone $historyQuery;
+        $this->applyReportFilters(
+            $overviewQuery, $overviewFilters, $withoutLead, $today, $reportTimezone, $storageTimezone
+        );
+
+        $filteredOverview = $this->overview($this->countCallsByStatus(clone $overviewQuery));
         // Manual refusal outcomes count toward Not Interested, not phone calls.
-        $filteredOverview['total'] = (clone $query)
+        $filteredOverview['total'] = (clone $overviewQuery)
             ->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status'])
             ->count();
-        $filteredOverview['missed'] = $this->missedCalls(clone $query)->count();
+        $filteredOverview['missed'] = $this->missedCalls(clone $overviewQuery)->count();
 
         // Preserve the original two overviews on the initial page only.
         // When a date range is explicitly selected, show only that range.
         $showTodayOverview = !$request->filled('date_range');
         $todayOverview = [];
         if ($showTodayOverview) {
-            $todayQuery = clone $query;
+            $todayQuery = clone $overviewQuery;
             $this->withinCallDates(
                 $todayQuery,
                 $today->setTimezone($storageTimezone),
@@ -334,7 +342,7 @@ class CallingCrmController extends Controller
         // The selected date range applies to the refusal, not the earlier demo.
         if (!$withoutLead) {
             $filteredOverview[self::NOT_INTERESTED_AFTER_DEMO] =
-                $this->countNotInterestedAfterDemo(clone $query);
+                $this->countNotInterestedAfterDemo(clone $overviewQuery);
 
             if ($showTodayOverview) {
                 $todayOverview[self::NOT_INTERESTED_AFTER_DEMO] =
@@ -348,7 +356,7 @@ class CallingCrmController extends Controller
                 $visibleUserIds,
                 $selectedUserId,
                 $categoryId !== null ? (int) $categoryId : null,
-                $filters,
+                $overviewFilters,
                 true,
                 $today,
                 $reportTimezone,
@@ -446,7 +454,7 @@ class CallingCrmController extends Controller
             ->paginate($perPage)
             ->withQueryString();
 
-        $cardFilters = $this->reportCardFilters($filters);
+        $cardFilters = $this->reportCardFilters($overviewFilters);
         $cardFilters['per_page'] = $perPage;
 
         return view('calling-crm.index', [
@@ -631,6 +639,20 @@ class CallingCrmController extends Controller
             array_intersect_key($filters, array_flip($keys)),
             fn ($value) => $value !== null && $value !== ''
         );
+    }
+
+    private function overviewCardFilters(array $filters): array
+    {
+        // Status cards replace one another; Total and Sales clear the status.
+        unset($filters['status']);
+
+        // The Missed Calls card uses call_type=missed when no other call type
+        // is selected. Remove that card filter when navigating to another card.
+        if (($filters['call_type'] ?? null) === 'missed') {
+            unset($filters['call_type']);
+        }
+
+        return $filters;
     }
 
     private function applyReportFilters(

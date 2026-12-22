@@ -1074,12 +1074,7 @@
 
                     @endphp
 
-                    <a @if($cardCount > 0 || in_array($card['key'], ['total', 'sales', 'not_interested_after_demo'], true))
-                            href="{{ $cardUrl }}"
-                        @else
-                            aria-disabled="true"
-                        @endif
-                        class="cr-card">
+                    <a href="{{ $cardUrl }}" class="cr-card">
 
                         <div>
 
