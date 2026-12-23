@@ -2441,6 +2441,7 @@ private function pickLeads($pool, int $limit): Collection
     // }
 
 
+
 public function history(Request $request)
 {
     $filters = $request->validate([
@@ -2506,7 +2507,7 @@ public function history(Request $request)
             ),
     ]);
 
-    // Existing Filters
+    // Apply Filters
     foreach ([
         'lead_id',
         'call_status',
@@ -2545,6 +2546,7 @@ public function history(Request $request)
         }
 
         if (!preg_match('/^[6-9][0-9]{9}$/', $digits)) {
+
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid mobile number.',
@@ -2558,16 +2560,40 @@ public function history(Request $request)
     |--------------------------------------------------------------------------
     | Call Status Wise Count
     |--------------------------------------------------------------------------
-    | Clone query ताकि pagination और count एक-दूसरे को प्रभावित न करें।
+    | demo_sent:
+    | Same lead ko multiple times demo bhejne par 1 hi count hoga.
+    |
+    | Other statuses:
+    | Normal call history count hoga.
+    |
+    | lead_id NULL:
+    | Mobile number se unique count hoga.
     */
 
     $callStatusCounts = (clone $query)
         ->reorder()
-        ->select('call_status', DB::raw('COUNT(*) as total'))
+        ->selectRaw("
+            call_status,
+            CASE
+                WHEN call_status = 'demo_sent' THEN
+                    COUNT(DISTINCT
+                        CASE
+                            WHEN lead_id IS NOT NULL
+                                THEN CONCAT('lead:', lead_id)
+
+                            WHEN mobile IS NOT NULL AND mobile != ''
+                                THEN CONCAT('mobile:', mobile)
+
+                            ELSE CONCAT('history:', id)
+                        END
+                    )
+                ELSE COUNT(*)
+            END as total
+        ")
         ->groupBy('call_status')
         ->pluck('total', 'call_status');
 
-    // सभी status का total count
+    // Total Count
     $totalCallHistory = $callStatusCounts->sum();
 
     /*
@@ -2596,7 +2622,7 @@ public function history(Request $request)
         }
     );
 
-    // Response
+    // Final Response
     return response()->json([
         'success' => true,
         'message' => 'Call history fetched.',
@@ -2608,6 +2634,7 @@ public function history(Request $request)
         'data' => $history,
     ]);
 }
+
 
 
 
