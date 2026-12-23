@@ -38,8 +38,17 @@
                    class="w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
         </div>
 
+        <div class="w-36">
+            <label for="frozen-per-page" class="mb-1 block text-sm font-medium text-slate-700">
+                Records Per Page
+            </label>
+            <input id="frozen-per-page" type="number" name="per_page" min="1" max="{{ $maxPerPage }}"
+                   step="1" value="{{ $perPage }}" required
+                   class="w-full rounded-md border border-slate-300 px-3 py-2 text-sm">
+        </div>
+
         <button type="submit" class="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white">
-            Search
+            Apply Filters
         </button>
         <a href="{{ route('frozen-renewal-leads.index') }}"
            class="rounded-md border border-slate-300 px-4 py-2 text-sm text-slate-700">
@@ -101,7 +110,34 @@
         </div>
     </form>
 
-    {{ $leads->links() }}
+    <div class="space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <p class="text-sm text-slate-600">
+                Showing {{ number_format($leads->firstItem() ?? 0) }}
+                to {{ number_format($leads->lastItem() ?? 0) }}
+                of {{ number_format($leads->total()) }} frozen leads.
+            </p>
+
+            @if ($leads->hasPages())
+                <form method="GET" action="{{ route('frozen-renewal-leads.index') }}"
+                      class="flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="q" value="{{ $search }}">
+                    <input type="hidden" name="per_page" value="{{ $perPage }}">
+                    <label for="frozen-page-number" class="text-sm font-medium text-slate-700">
+                        Go to page
+                    </label>
+                    <input id="frozen-page-number" name="page" type="number" min="1"
+                           max="{{ $leads->lastPage() }}" step="1" value="{{ $leads->currentPage() }}"
+                           required class="w-24 rounded-md border border-slate-300 px-3 py-2 text-sm">
+                    <button type="submit" class="rounded-md bg-slate-900 px-3 py-2 text-sm text-white">
+                        Go
+                    </button>
+                </form>
+            @endif
+        </div>
+
+        {{ $leads->links() }}
+    </div>
 </div>
 
 <script>

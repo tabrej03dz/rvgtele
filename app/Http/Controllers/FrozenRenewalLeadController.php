@@ -11,13 +11,21 @@ use Illuminate\View\View;
 
 class FrozenRenewalLeadController extends Controller
 {
-    public function index(Request $request): View
+    private const DEFAULT_PER_PAGE = 25;
+
+    private const MAX_PER_PAGE = 500;
+
+    public function index(Request $request): View|RedirectResponse
     {
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
+            'page' => ['nullable', 'integer', 'min:1', 'max:2147483647'],
         ]);
 
         $search = trim($validated['q'] ?? '');
+        $perPage = (int) ($validated['per_page'] ?? self::DEFAULT_PER_PAGE);
+        $maxPerPage = self::MAX_PER_PAGE;
         $query = $this->frozenLeads($request);
 
         if ($search !== '') {
@@ -34,10 +42,20 @@ class FrozenRenewalLeadController extends Controller
 
         $leads = $query->orderByDesc('frozen_at')
             ->orderByDesc('id')
-            ->paginate(25)
+            ->paginate($perPage)
             ->withQueryString();
 
-        return view('renewal-leads.frozen', compact('leads', 'search'));
+        // After unfreezing the last remaining rows on a page, return to
+        // the last available page without losing the search or page size.
+        if ($leads->currentPage() > $leads->lastPage()) {
+            return redirect()->route('frozen-renewal-leads.index', [
+                'q' => $search,
+                'per_page' => $perPage,
+                'page' => $leads->lastPage(),
+            ]);
+        }
+
+        return view('renewal-leads.frozen', compact('leads', 'search', 'perPage', 'maxPerPage'));
     }
 
     public function unfreeze(Request $request): RedirectResponse
@@ -45,7 +63,7 @@ class FrozenRenewalLeadController extends Controller
         $query = $this->frozenLeads($request);
 
         $validated = $request->validate([
-            'lead_ids' => ['required', 'array', 'min:1', 'max:100'],
+            'lead_ids' => ['required', 'array', 'min:1', 'max:' . self::MAX_PER_PAGE],
             'lead_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
         ]);
 
