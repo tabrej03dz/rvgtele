@@ -49,19 +49,25 @@
                     <div data-activity="{{ $key }}" class="rounded-xl border border-amber-200 bg-amber-50 p-3 sm:p-4">
                         <div class="flex items-center justify-between gap-3">
                             <h3 class="text-sm font-semibold text-amber-950">No call logged in last 10 min</h3>
-                            <span data-activity-count aria-label="Inactive callers"
+                            <span data-activity-count aria-label="Working employees without a recent call"
                                   class="rounded-full bg-amber-200 px-2.5 py-1 text-xs font-semibold text-amber-950">
-                                {{ count($activity[$key]) }}
+                                {{ count(array_filter($activity[$key], fn ($caller) => $caller['status'] === 'working')) }}
                             </span>
                         </div>
+                        <p class="mt-1 text-xs text-amber-900">Count includes working employees only.</p>
                         <p data-activity-empty @if ($activity[$key]) hidden @endif class="mt-2 text-sm text-amber-900">
-                            No inactive callers.
+                            No employees without a recent call.
                         </p>
                         <ul data-activity-list class="mt-2 max-h-48 space-y-1 overflow-y-auto">
                             @foreach ($activity[$key] as $caller)
                                 <li class="flex items-start justify-between gap-3 rounded-lg bg-white/70 px-3 py-2 text-sm">
                                     <span class="min-w-0 break-words font-medium text-slate-900">{{ $caller['name'] }}</span>
-                                    <span class="shrink-0 text-right text-slate-600">{{ $caller['duration'] }}</span>
+                                    <span @class([
+                                        'shrink-0 rounded-md px-2 py-1 text-right text-xs font-medium',
+                                        'bg-amber-100 text-amber-900' => $caller['status'] === 'working',
+                                        'bg-slate-200 text-slate-700' => $caller['status'] === 'off',
+                                        'bg-red-50 text-red-700' => $caller['status'] === 'unknown',
+                                    ])>{{ $caller['duration'] }}</span>
                                 </li>
                             @endforeach
                         </ul>
@@ -129,7 +135,7 @@
                             continue;
                         }
 
-                        const rows = callers.map(({ name, duration }) => {
+                        const rows = callers.map(({ name, duration, status }) => {
                             const row = document.createElement('li');
                             row.className = 'flex items-start justify-between gap-3 rounded-lg bg-white/70 px-3 py-2 text-sm';
 
@@ -138,7 +144,13 @@
                             employee.textContent = name;
 
                             const time = document.createElement('span');
-                            time.className = 'shrink-0 text-right text-slate-600';
+                            const badgeClasses = {
+                                working: 'bg-amber-100 text-amber-900',
+                                off: 'bg-slate-200 text-slate-700',
+                                unknown: 'bg-red-50 text-red-700',
+                            };
+                            time.className = 'shrink-0 rounded-md px-2 py-1 text-right text-xs font-medium '
+                                + (badgeClasses[status] || badgeClasses.unknown);
                             time.textContent = duration;
 
                             row.append(employee, time);
@@ -146,7 +158,8 @@
                         });
 
                         panel.querySelector('[data-activity-list]').replaceChildren(...rows);
-                        panel.querySelector('[data-activity-count]').textContent = callers.length;
+                        panel.querySelector('[data-activity-count]').textContent =
+                            callers.filter(caller => caller.status === 'working').length;
                         panel.querySelector('[data-activity-empty]').hidden = callers.length > 0;
                         stale.hidden = true;
                     }

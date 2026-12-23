@@ -38,33 +38,52 @@ class HrmsAttendanceService
     /** @return list<int> */
     public function workingIds(array $hrmsIds): array
     {
-        $hrmsIds = array_unique(array_map('intval', $hrmsIds));
-        $hrmsIds = array_filter($hrmsIds, fn (int $id) => $id > 0);
+        return array_keys(array_filter(
+            $this->workStatuses($hrmsIds),
+            static fn (?bool $working): bool => $working === true
+        ));
+    }
 
-        if ($hrmsIds === []) {
-            return [];
-        }
+    /**
+     * Get attendance in parallel. True = working, false = not working,
+     * null = attendance could not be verified.
+     *
+     * @return array<int, bool|null>
+     */
+    public function workStatuses(array $hrmsIds): array
+    {
+        $hrmsIds = array_values(array_unique(array_filter(
+            array_map('intval', $hrmsIds),
+            static fn (int $id): bool => $id > 0
+        )));
+
+        $statuses = array_fill_keys($hrmsIds, null);
 
         $baseUrl = rtrim((string) config('services.hrms.base_url'), '/');
-        if ($baseUrl === '') {
-            return [];
+        if ($hrmsIds === [] || $baseUrl === '') {
+            return $statuses;
         }
 
-        $responses = Http::pool(function (Pool $pool) use ($hrmsIds, $baseUrl): void {
-            foreach ($hrmsIds as $hrmsId) {
-                $this->attendanceRequest($pool->as((string) $hrmsId)->acceptJson())
-                    ->get("{$baseUrl}/is-present/{$hrmsId}");
-            }
-        });
+        try {
+            $responses = Http::pool(function (Pool $pool) use ($hrmsIds, $baseUrl): void {
+                foreach ($hrmsIds as $hrmsId) {
+                    $this->attendanceRequest($pool->as((string) $hrmsId)->acceptJson())
+                        ->get("{$baseUrl}/is-present/{$hrmsId}");
+                }
+            });
+        } catch (ConnectionException $exception) {
+            Log::warning('HRMS attendance pool connection failed.');
 
-        $workingIds = [];
-        foreach ($responses as $hrmsId => $response) {
-            if ($this->readWorkStatus((int) $hrmsId, $response) === true) {
-                $workingIds[] = (int) $hrmsId;
+            return $statuses;
+        }
+
+        foreach ($hrmsIds as $hrmsId) {
+            if (isset($responses[$hrmsId])) {
+                $statuses[$hrmsId] = $this->readWorkStatus($hrmsId, $responses[$hrmsId]);
             }
         }
 
-        return $workingIds;
+        return $statuses;
     }
 
     private function attendanceRequest(PendingRequest $request): PendingRequest

@@ -12,6 +12,7 @@ use App\Models\RenewalCallHistory;
 use App\Models\RenewalLead;
 use App\Models\Team;
 use App\Models\User;
+use App\Services\HrmsAttendanceService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,7 @@ use Illuminate\View\View;
 
 class DashboardController extends Controller
 {
-    public function index(Request $request): View|JsonResponse
+    public function index(Request $request, HrmsAttendanceService $attendance): View|JsonResponse
     {
         $user = $request->user();
         $companyId = (int) $user->company_id;
@@ -81,30 +82,53 @@ class DashboardController extends Controller
             ->where('company_id', $renewalCompanyId)
             ->when(!$renewalCompanyAccess, fn (Builder $query) => $query->whereIn('user_id', $teamUsers));
 
-        $activity = [];
+        $candidates = [];
 
         if ($canSeeNormalCalls && ($companyAccess || $hasTeam)) {
-            $activity['normal'] = array_map(
-                fn (object $employee): array => $this->inactiveCallerDetails($employee, $now),
-                $this->inactiveCallerCandidates(
-                    (clone $normalPeople)->where('users.lead_work_type', 'normal'),
-                    $normalLeads,
-                    (clone $normalCalls)->whereRaw("COALESCE(call_type, '') <> ?", ['manual_status']),
-                    $now
-                )
+            $candidates['normal'] = $this->inactiveCallerCandidates(
+                (clone $normalPeople)->where('users.lead_work_type', 'normal'),
+                $normalLeads,
+                (clone $normalCalls)->whereRaw("COALESCE(call_type, '') <> ?", ['manual_status']),
+                $now
             );
         }
 
         if ($canSeeRenewals && ($renewalCompanyAccess || $hasTeam)) {
-            $activity['renewal'] = array_map(
-                fn (object $employee): array => $this->inactiveCallerDetails($employee, $now),
-                $this->inactiveCallerCandidates(
-                    (clone $renewalPeople)->where('users.lead_work_type', 'renewal'),
-                    $renewalLeads,
-                    $renewalCalls,
-                    $now
-                )
+            $candidates['renewal'] = $this->inactiveCallerCandidates(
+                (clone $renewalPeople)->where('users.lead_work_type', 'renewal'),
+                $renewalLeads,
+                $renewalCalls,
+                $now
             );
+        }
+
+        // Check each HRMS ID only once per refresh, even across both panels.
+        $hrmsIds = [];
+        foreach ($candidates as $employees) {
+            foreach ($employees as $employee) {
+                if ((int) $employee->hrms_id > 0) {
+                    $hrmsIds[] = (int) $employee->hrms_id;
+                }
+            }
+        }
+
+        $workStatuses = $attendance->workStatuses($hrmsIds);
+        $activity = [];
+
+        foreach ($candidates as $key => $employees) {
+            $activity[$key] = array_map(
+                fn (object $employee): array => $this->inactiveCallerDetails(
+                    $employee,
+                    $now,
+                    $workStatuses
+                ),
+                $employees
+            );
+        }
+
+        // The dashboard polls this endpoint every 30 seconds.
+        if ($activityOnly) {
+            return response()->json($activity)->header('Cache-Control', 'no-store');
         }
 
         $sections = [];
@@ -300,14 +324,33 @@ class DashboardController extends Controller
             ->orderBy('users.name')
             ->orderBy('users.id')
             ->toBase()
-            ->get(['users.name', 'activity.last_call_at'])
+            ->get(['users.name', 'users.hrms_id', 'activity.last_call_at'])
             ->all();
     }
 
-    private function inactiveCallerDetails(object $employee, CarbonImmutable $now): array
-    {
+    private function inactiveCallerDetails(
+        object $employee,
+        CarbonImmutable $now,
+        array $workStatuses,
+    ): array {
+        $hrmsId = (int) $employee->hrms_id;
+        $working = $workStatuses[$hrmsId] ?? null;
+        $caller = ['name' => $employee->name];
+
+        if ($hrmsId <= 0) {
+            return $caller + ['status' => 'unknown', 'duration' => 'HRMS ID missing'];
+        }
+
+        if ($working === false) {
+            return $caller + ['status' => 'off', 'duration' => 'On Leave / Off'];
+        }
+
+        if ($working !== true) {
+            return $caller + ['status' => 'unknown', 'duration' => 'HRMS unavailable'];
+        }
+
         if ($employee->last_call_at === null) {
-            return ['name' => $employee->name, 'duration' => 'No call logged yet'];
+            return $caller + ['status' => 'working', 'duration' => 'No call logged yet'];
         }
 
         $lastCall = CarbonImmutable::parse($employee->last_call_at, $now->getTimezone());
@@ -316,7 +359,7 @@ class DashboardController extends Controller
             ? "{$minutes} min"
             : sprintf('%d hr %d min', intdiv($minutes, 60), $minutes % 60);
 
-        return ['name' => $employee->name, 'duration' => $duration];
+        return $caller + ['status' => 'working', 'duration' => $duration];
     }
 
     public function showEmployee(Request $request, User $employee): View
