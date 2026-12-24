@@ -195,6 +195,11 @@ Route::prefix('renewal-web-reminders')
             Route::post('/', [EmployeePushController::class, 'store'])
                 ->name('store');
 
+            Route::delete(
+                '/delete-old',
+                [EmployeePushController::class, 'deleteOldNotifications']
+            )->name('delete-old');
+
             Route::get('/{notification}', [EmployeePushController::class, 'details'])
                 ->whereNumber('notification')
                 ->name('details');

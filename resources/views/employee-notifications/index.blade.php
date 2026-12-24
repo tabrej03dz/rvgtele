@@ -168,11 +168,59 @@
 
         @if ($history !== null)
             <section id="notification-history" class="scroll-mt-24 space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-lg font-bold text-slate-900">Notification History</h2>
-                    <span class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
-                        {{ number_format($history->total()) }} notifications
-                    </span>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+
+                    <h2 class="text-lg font-bold text-slate-900">
+                        Notification History
+                    </h2>
+
+                    <div class="flex flex-wrap items-center gap-2">
+
+                        <span class="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700">
+                            {{ number_format($history->total()) }} notifications
+                        </span>
+
+                        @role('super_admin')
+
+                            <form
+                                method="POST"
+                                action="{{ route('employee-notifications.delete-old') }}"
+                                onsubmit="if (!confirm('Are you sure you want to permanently delete employee notifications older than 2 days? This action cannot be undone.')) { return false; } this.querySelector('button[type=submit]').disabled = true; this.querySelector('button[type=submit]').innerText = 'Deleting...'; return true;"
+                            >
+
+                                @csrf
+                                @method('DELETE')
+
+                                <button
+                                    type="submit"
+                                    class="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+
+                                    <svg
+                                        xmlns="http://www.w3.org/2000/svg"
+                                        class="h-4 w-4"
+                                        fill="none"
+                                        viewBox="0 0 24 24"
+                                        stroke="currentColor"
+                                        stroke-width="2"
+                                    >
+                                        <path
+                                            stroke-linecap="round"
+                                            stroke-linejoin="round"
+                                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3"
+                                        />
+                                    </svg>
+
+                                    Delete Old Notifications (2 Days)
+
+                                </button>
+
+                            </form>
+
+                        @endrole
+
+                    </div>
+
                 </div>
 
                 <div class="overflow-x-auto">
