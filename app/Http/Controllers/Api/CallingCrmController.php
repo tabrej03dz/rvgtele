@@ -241,7 +241,11 @@ class CallingCrmController extends Controller
                 ->where('company_id', $companyId)
                 ->whereIn('mobile', $possibleNumbers)
                 ->orderByRaw(
-                    'CASE WHEN assigned_to = ? THEN 0 ELSE 1 END',
+                    'CASE
+                        WHEN assigned_to = ? THEN 0
+                        WHEN assigned_to IS NULL THEN 1
+                        ELSE 2
+                    END',
                     [$userId]
                 )
                 ->orderBy('id')
@@ -315,6 +319,7 @@ class CallingCrmController extends Controller
                 $isLeadStatusUpdate,
                 $status,
                 $userId,
+                $companyId,
                 $mobile,
                 $direction,
                 $callType,
@@ -323,12 +328,53 @@ class CallingCrmController extends Controller
                 $recordingPath,
                 $validated
             ) {
-                if ($isLeadStatusUpdate) {
-                    $leadContact->update([
-                        'call_status' => $status,
-                    ]);
+                if ($leadContact) {
+
+                    // Lock lead to prevent simultaneous assignment
+                    $lockedLead = Lead::query()
+                        ->where('company_id', $companyId)
+                        ->whereKey($leadContact->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    $isOutgoingCall = $callType === 'outgoing';
+
+                    $isUnassigned = $lockedLead->assigned_to === null;
+
+                    $isAssignedToCurrentUser =
+                        (int) $lockedLead->assigned_to === $userId;
+
+                    $updateData = [];
+
+                    // Auto assign unassigned lead on outgoing call
+                    if ($isOutgoingCall && $isUnassigned) {
+
+                        $updateData['assigned_to'] = $userId;
+                        $updateData['assigned_by'] = $userId;
+                        $updateData['assigned_at'] = now();
+
+                        $updateData['call_status'] = $status;
+
+                    } elseif (
+                        $isOutgoingCall &&
+                        $isAssignedToCurrentUser
+                    ) {
+
+                        // Update status of own assigned lead
+                        $updateData['call_status'] = $status;
+
+                    } elseif ($isLeadStatusUpdate) {
+
+                        // Preserve existing lead status update logic
+                        $updateData['call_status'] = $status;
+                    }
+
+                    if (!empty($updateData)) {
+                        $lockedLead->update($updateData);
+                    }
                 }
 
+                // Save call history
                 return CallHistory::create([
                     'lead_id' => $leadContact?->id,
                     'user_id' => $userId,
@@ -344,7 +390,11 @@ class CallingCrmController extends Controller
                 ]);
             });
 
-            if ($isLeadStatusUpdate) {
+            // if ($isLeadStatusUpdate) {
+            //     $leadContact->refresh();
+            // }
+
+            if ($leadContact) {
                 $leadContact->refresh();
             }
 
@@ -359,9 +409,20 @@ class CallingCrmController extends Controller
                     'direction' => $history->direction,
                     'call_type' => $history->call_type,
                     'call_status' => $status,
-                    'call_status_updated_at' => $isLeadStatusUpdate
-                        ? $leadContact->call_status_updated_at
-                        : null,
+                    'call_status_updated_at' =>
+                        $leadContact?->call_status_updated_at,
+
+                    'lead_call_status' => $leadContact?->call_status,
+
+                    'assigned_to' => $leadContact?->assigned_to,
+
+                    'assigned_by' => $leadContact?->assigned_by,
+
+                    'assigned_at' => $leadContact?->assigned_at,
+
+                    'is_assigned_to_me' => $leadContact
+                        ? (int) $leadContact->assigned_to === $userId
+                        : false,
                     'user_id' => $userId,
                     'history_id' => $history->id,
                     'call_at' => $history->call_at?->format('Y-m-d H:i:s'),
