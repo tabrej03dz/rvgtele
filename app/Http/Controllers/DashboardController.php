@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\SyncDemoSentLeadsToMarketing;
 use App\Models\CallDisposition;
 use App\Models\CallHistory;
 use App\Models\CallLog;
@@ -45,19 +44,13 @@ class DashboardController extends Controller
         $canSeeRenewals = $renewalCompanyId > 0 && $user->is_active && $user->can('leads.view');
         $activityOnly = $request->boolean('activity_only');
 
-        // Keep the existing dashboard's lead recycling and demo sync entry points.
-        if (!$activityOnly) {
-            if ($companyId > 0) {
-                $this->resetExpiredNotAnsweredLeads($companyId);
-            }
-
-            if (config('marketing_demo_sync.enabled')) {
-                try {
-                    SyncDemoSentLeadsToMarketing::dispatch();
-                } catch (\Throwable $exception) {
-                    report($exception);
-                }
-            }
+        $statsOnly = $request->boolean('stats_only');
+        if (!$activityOnly && !$statsOnly) {
+            return view('dashboard', [
+                'sections' => [], 'activity' => [], 'loading' => true,
+                'renewalSetupRequired' => $renewalCompanyId < 1 && $isSuperAdmin && $user->can('leads.view'),
+                'reportDate' => $today->format('d M Y'),
+            ]);
         }
 
         $normalPeople = User::query()
@@ -82,53 +75,60 @@ class DashboardController extends Controller
             ->where('company_id', $renewalCompanyId)
             ->when(!$renewalCompanyAccess, fn (Builder $query) => $query->whereIn('user_id', $teamUsers));
 
-        $candidates = [];
+        $activity = [];
+        if ($activityOnly) {
+            $candidates = [];
 
-        if ($canSeeNormalCalls && ($companyAccess || $hasTeam)) {
-            $candidates['normal'] = $this->inactiveCallerCandidates(
-                (clone $normalPeople)->where('users.lead_work_type', 'normal'),
-                $normalLeads,
-                (clone $normalCalls)->whereRaw("COALESCE(call_type, '') <> ?", ['manual_status']),
-                $now
-            );
-        }
+            if ($canSeeNormalCalls && ($companyAccess || $hasTeam)) {
+                $candidates['normal'] = $this->inactiveCallerCandidates(
+                    (clone $normalPeople)->where('users.lead_work_type', 'normal'),
+                    $normalLeads,
+                    (clone $normalCalls)->whereRaw("COALESCE(call_type, '') <> ?", ['manual_status']),
+                    $now
+                );
+            }
 
-        if ($canSeeRenewals && ($renewalCompanyAccess || $hasTeam)) {
-            $candidates['renewal'] = $this->inactiveCallerCandidates(
-                (clone $renewalPeople)->where('users.lead_work_type', 'renewal'),
-                $renewalLeads,
-                $renewalCalls,
-                $now
-            );
-        }
+            if ($canSeeRenewals && ($renewalCompanyAccess || $hasTeam)) {
+                $candidates['renewal'] = $this->inactiveCallerCandidates(
+                    (clone $renewalPeople)->where('users.lead_work_type', 'renewal'),
+                    $renewalLeads,
+                    $renewalCalls,
+                    $now
+                );
+            }
 
-        // Check each HRMS ID only once per refresh, even across both panels.
-        $hrmsIds = [];
-        foreach ($candidates as $employees) {
-            foreach ($employees as $employee) {
-                if ((int) $employee->hrms_id > 0) {
-                    $hrmsIds[] = (int) $employee->hrms_id;
+            // Check each HRMS ID only once per refresh, even across both panels.
+            $hrmsIds = [];
+            foreach ($candidates as $employees) {
+                foreach ($employees as $employee) {
+                    if ((int) $employee->hrms_id > 0) {
+                        $hrmsIds[] = (int) $employee->hrms_id;
+                    }
                 }
             }
-        }
 
-        $workStatuses = $attendance->workStatuses($hrmsIds);
-        $activity = [];
+            $workStatuses = $attendance->workStatuses($hrmsIds);
+            $activity = [];
 
-        foreach ($candidates as $key => $employees) {
-            $activity[$key] = array_map(
-                fn (object $employee): array => $this->inactiveCallerDetails(
-                    $employee,
-                    $now,
-                    $workStatuses
-                ),
-                $employees
-            );
-        }
+            foreach ($candidates as $key => $employees) {
+                $activity[$key] = array_map(
+                    fn (object $employee): array => $this->inactiveCallerDetails(
+                        $employee,
+                        $now,
+                        $workStatuses
+                    ),
+                    $employees
+                );
+            }
 
-        // The dashboard polls this endpoint every 30 seconds.
-        if ($activityOnly) {
             return response()->json($activity)->header('Cache-Control', 'no-store');
+
+        }
+        if ($canSeeNormalCalls && ($companyAccess || $hasTeam)) {
+            $activity['normal'] = [];
+        }
+        if ($canSeeRenewals && ($renewalCompanyAccess || $hasTeam)) {
+            $activity['renewal'] = [];
         }
 
         $sections = [];
@@ -200,7 +200,7 @@ class DashboardController extends Controller
             ];
         }
 
-        return view('dashboard', [
+        return view('partials.dashboard-sections', [
             'sections' => $sections,
             'activity' => $activity,
             'renewalSetupRequired' => $renewalCompanyId < 1 && $isSuperAdmin && $user->can('leads.view'),
@@ -240,8 +240,8 @@ class DashboardController extends Controller
             ? 'COUNT(*)'
             : "COALESCE(SUM(CASE WHEN COALESCE(call_type, '') <> 'manual_status' THEN 1 ELSE 0 END), 0)";
 
-        $totals = $calls->whereRaw('COALESCE(call_at, created_at) >= ?', [$start])
-            ->whereRaw('COALESCE(call_at, created_at) < ?', [$end])
+        $totals = $calls->where(fn (Builder $q) => $q->where(fn (Builder $q) => $q->where('call_at', '>=', $start)->where('call_at', '<', $end))
+                ->orWhere(fn (Builder $q) => $q->whereNull('call_at')->where('created_at', '>=', $start)->where('created_at', '<', $end)))
             ->selectRaw("{$totalExpression} AS total")
             ->selectRaw("SUM(CASE WHEN {$dialedCondition} THEN 1 ELSE 0 END) AS dialed", $dialedValues)
             ->selectRaw('SUM(CASE WHEN call_status = ? THEN 1 ELSE 0 END) AS demos', ['demo_sent'])
@@ -1107,26 +1107,5 @@ class DashboardController extends Controller
 
     }
 
-
-    private function resetExpiredNotAnsweredLeads(int $companyId): int
-    {
-        $now = now();
-        $cutoff = $now->copy()->subHours(48);
-
-        $latestHistoryCreatedAt = CallHistory::query()
-            ->selectRaw('MAX(call_histories.created_at)')
-            ->whereColumn('call_histories.lead_id', 'leads.id');
-
-        return Lead::query()
-            ->where('leads.company_id', $companyId)
-            ->where('leads.call_status', 'not_answered')
-            ->has('callHistories', '=', 1)
-            ->where($latestHistoryCreatedAt, '<=', $cutoff)
-            ->update([
-                'assigned_to' => null,
-                'call_status' => 'pending',
-                'updated_at' => $now,
-            ]);
-    }
 
 }
