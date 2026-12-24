@@ -88,6 +88,15 @@ class RenewalCallingController extends Controller
             ->where('company_id', $companyId)
             ->whereNull('source_archived_at')
             ->where('call_status', 'pending')
+            // Never return a lead already called by this employee.
+            ->whereDoesntHave('callHistories', function ($history) use ($companyId, $userId) {
+                $history->where('company_id', $companyId)
+                    ->where('user_id', $userId)
+                    ->where(function ($calls) {
+                        $calls->where('direction', 'outgoing')
+                            ->orWhereIn('call_type', ['outgoing', 'dial', 'dialed']);
+                    });
+            })
             ->whereDoesntHave('callHistories', function ($history) use ($dayStart, $dayEnd) {
                 $history->where('call_at', '>=', $dayStart)
                     ->where('call_at', '<', $dayEnd)
