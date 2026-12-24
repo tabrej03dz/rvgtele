@@ -2843,6 +2843,10 @@ public function history(Request $request)
 
     $overviewQuery = clone $query;
 
+    // Match the Web Calling Leads overview: linked leads only.
+    // Keep unlinked calls in the general history list for compatibility.
+    $overviewQuery->whereNotNull('call_histories.lead_id');
+
     if (
         !empty($filters['call_type']) &&
         $filters['call_type'] !== 'missed'
@@ -3138,6 +3142,11 @@ public function history(Request $request)
     | Apply Call Type Filter
     |--------------------------------------------------------------------------
     */
+
+    // Demo Sent card must list the same linked records counted by Web.
+    if ($selectedStatus === 'demo_sent') {
+        $query->whereNotNull('call_histories.lead_id');
+    }
 
     if (!empty($filters['call_type'])) {
 
