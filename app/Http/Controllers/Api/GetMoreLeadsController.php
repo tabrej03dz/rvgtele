@@ -2442,6 +2442,201 @@ private function pickLeads($pool, int $limit): Collection
 
 
 
+// public function history(Request $request)
+// {
+//     $filters = $request->validate([
+//         'batch_id' => 'nullable|integer|min:1',
+//         'lead_id' => 'nullable|integer|min:1',
+//         'call_status' => 'nullable|string|max:255',
+//         'direction' => 'nullable|in:incoming,outgoing',
+//         'call_type' => 'nullable|in:incoming,outgoing,missed,rejected',
+//         'mobile' => 'nullable|string|max:30',
+//         'per_page' => 'nullable|integer|between:1,100',
+//     ]);
+
+//     $companyId = $this->companyId($request);
+//     $userId = (int) $request->user()->id;
+
+//     // Base Query
+//     if (!empty($filters['batch_id'])) {
+
+//         $batch = DB::table('get_more_lead_batches')
+//             ->where('company_id', $companyId)
+//             ->where('user_id', $userId)
+//             ->where('id', $filters['batch_id'])
+//             ->first();
+
+//         if (!$batch) {
+//             return response()->json([
+//                 'success' => false,
+//                 'message' => 'Batch not found.',
+//             ], 404);
+//         }
+
+//         $query = $this->batchHistory($batch);
+
+//     } else {
+
+//         $query = CallHistory::query()
+//             ->where('user_id', $userId);
+//     }
+
+//     // Lead नहीं है, तब भी history दिखेगी
+//     $query->where(function ($q) use ($companyId) {
+
+//         $q->whereNull('lead_id')
+
+//             ->orWhereHas('lead', function ($leadQuery) use ($companyId) {
+
+//                 $leadQuery->withTrashed()
+//                     ->where('company_id', $companyId);
+
+//             });
+//     });
+
+//     // Lead Information
+//     $query->with([
+//         'lead' => fn ($q) => $q
+//             ->withTrashed()
+//             ->select(
+//                 'id',
+//                 'name',
+//                 'mobile',
+//                 'state',
+//                 'city'
+//             ),
+//     ]);
+
+//     // Apply Filters
+//     foreach ([
+//         'lead_id',
+//         'call_status',
+//         'direction',
+//         'call_type'
+//     ] as $field) {
+
+//         if (
+//             isset($filters[$field]) &&
+//             $filters[$field] !== ''
+//         ) {
+//             $query->where($field, $filters[$field]);
+//         }
+//     }
+
+//     // Mobile Filter
+//     if (!empty($filters['mobile'])) {
+
+//         $digits = preg_replace(
+//             '/\D+/',
+//             '',
+//             $filters['mobile']
+//         );
+
+//         if (
+//             strlen($digits) === 12 &&
+//             str_starts_with($digits, '91')
+//         ) {
+//             $digits = substr($digits, 2);
+
+//         } elseif (
+//             strlen($digits) === 11 &&
+//             str_starts_with($digits, '0')
+//         ) {
+//             $digits = substr($digits, 1);
+//         }
+
+//         if (!preg_match('/^[6-9][0-9]{9}$/', $digits)) {
+
+//             return response()->json([
+//                 'success' => false,
+//                 'message' => 'Invalid mobile number.',
+//             ], 422);
+//         }
+
+//         $query->where('mobile', $digits);
+//     }
+
+//     /*
+//     |--------------------------------------------------------------------------
+//     | Call Status Wise Count
+//     |--------------------------------------------------------------------------
+//     | demo_sent:
+//     | Same lead ko multiple times demo bhejne par 1 hi count hoga.
+//     |
+//     | Other statuses:
+//     | Normal call history count hoga.
+//     |
+//     | lead_id NULL:
+//     | Mobile number se unique count hoga.
+//     */
+
+//     $callStatusCounts = (clone $query)
+//         ->reorder()
+//         ->selectRaw("
+//             call_status,
+//             CASE
+//                 WHEN call_status = 'demo_sent' THEN
+//                     COUNT(DISTINCT
+//                         CASE
+//                             WHEN lead_id IS NOT NULL
+//                                 THEN CONCAT('lead:', lead_id)
+
+//                             WHEN mobile IS NOT NULL AND mobile != ''
+//                                 THEN CONCAT('mobile:', mobile)
+
+//                             ELSE CONCAT('history:', id)
+//                         END
+//                     )
+//                 ELSE COUNT(*)
+//             END as total
+//         ")
+//         ->groupBy('call_status')
+//         ->pluck('total', 'call_status');
+
+//     // Total Count
+//     $totalCallHistory = $callStatusCounts->sum();
+
+//     /*
+//     |--------------------------------------------------------------------------
+//     | Pagination
+//     |--------------------------------------------------------------------------
+//     */
+
+//     $history = $query
+//         ->orderByDesc('call_at')
+//         ->orderByDesc('id')
+//         ->paginate($filters['per_page'] ?? 25)
+//         ->withQueryString();
+
+//     // Add Lead Information
+//     $history->getCollection()->transform(
+//         function (CallHistory $item) {
+
+//             $data = $item->toArray();
+
+//             $data['has_lead'] = $item->lead_id !== null;
+
+//             $data['lead_name'] = $item->lead?->name;
+
+//             return $data;
+//         }
+//     );
+
+//     // Final Response
+//     return response()->json([
+//         'success' => true,
+//         'message' => 'Call history fetched.',
+
+//         'call_status_counts' => $callStatusCounts,
+
+//         'total_call_history' => $totalCallHistory,
+
+//         'data' => $history,
+//     ]);
+// }
+
+
+
 public function history(Request $request)
 {
     $filters = $request->validate([
@@ -2457,7 +2652,12 @@ public function history(Request $request)
     $companyId = $this->companyId($request);
     $userId = (int) $request->user()->id;
 
-    // Base Query
+    /*
+    |--------------------------------------------------------------------------
+    | Base Query
+    |--------------------------------------------------------------------------
+    */
+
     if (!empty($filters['batch_id'])) {
 
         $batch = DB::table('get_more_lead_batches')
@@ -2481,7 +2681,12 @@ public function history(Request $request)
             ->where('user_id', $userId);
     }
 
-    // Lead नहीं है, तब भी history दिखेगी
+    /*
+    |--------------------------------------------------------------------------
+    | Company and Lead Filter
+    |--------------------------------------------------------------------------
+    */
+
     $query->where(function ($q) use ($companyId) {
 
         $q->whereNull('lead_id')
@@ -2490,11 +2695,15 @@ public function history(Request $request)
 
                 $leadQuery->withTrashed()
                     ->where('company_id', $companyId);
-
             });
     });
 
-    // Lead Information
+    /*
+    |--------------------------------------------------------------------------
+    | Load Lead Information
+    |--------------------------------------------------------------------------
+    */
+
     $query->with([
         'lead' => fn ($q) => $q
             ->withTrashed()
@@ -2507,7 +2716,12 @@ public function history(Request $request)
             ),
     ]);
 
-    // Apply Filters
+    /*
+    |--------------------------------------------------------------------------
+    | Apply Filters
+    |--------------------------------------------------------------------------
+    */
+
     foreach ([
         'lead_id',
         'call_status',
@@ -2523,7 +2737,12 @@ public function history(Request $request)
         }
     }
 
-    // Mobile Filter
+    /*
+    |--------------------------------------------------------------------------
+    | Mobile Filter
+    |--------------------------------------------------------------------------
+    */
+
     if (!empty($filters['mobile'])) {
 
         $digits = preg_replace(
@@ -2558,43 +2777,190 @@ public function history(Request $request)
 
     /*
     |--------------------------------------------------------------------------
-    | Call Status Wise Count
+    | Normal Call Status Counts
     |--------------------------------------------------------------------------
-    | demo_sent:
-    | Same lead ko multiple times demo bhejne par 1 hi count hoga.
-    |
-    | Other statuses:
-    | Normal call history count hoga.
-    |
-    | lead_id NULL:
-    | Mobile number se unique count hoga.
+    | Demo Sent will be counted separately.
     */
 
     $callStatusCounts = (clone $query)
         ->reorder()
-        ->selectRaw("
-            call_status,
-            CASE
-                WHEN call_status = 'demo_sent' THEN
-                    COUNT(DISTINCT
-                        CASE
-                            WHEN lead_id IS NOT NULL
-                                THEN CONCAT('lead:', lead_id)
-
-                            WHEN mobile IS NOT NULL AND mobile != ''
-                                THEN CONCAT('mobile:', mobile)
-
-                            ELSE CONCAT('history:', id)
-                        END
-                    )
-                ELSE COUNT(*)
-            END as total
-        ")
-        ->groupBy('call_status')
+        ->where('call_histories.call_status', '!=', 'demo_sent')
+        ->selectRaw('call_histories.call_status, COUNT(*) as total')
+        ->groupBy('call_histories.call_status')
         ->pluck('total', 'call_status');
 
-    // Total Count
-    $totalCallHistory = $callStatusCounts->sum();
+    /*
+    |--------------------------------------------------------------------------
+    | Demo Sent Count
+    |--------------------------------------------------------------------------
+    |
+    | 1. Same lead multiple demo sent = 1 count.
+    | 2. Demo sent followed by not interested = 0 count.
+    | 3. Not interested followed by demo sent = 1 count.
+    | 4. If lead_id is NULL, match by mobile and user.
+    | 5. Check complete later history, even outside the current batch.
+    |
+    */
+
+    $demoSentCount = (clone $query)
+        ->reorder()
+        ->where('call_histories.call_status', 'demo_sent')
+
+        ->whereNotExists(function ($subQuery) {
+
+            $subQuery->selectRaw('1')
+                ->from('call_histories as later_history')
+
+                ->where(
+                    'later_history.call_status',
+                    'not_interested'
+                )
+
+                /*
+                |--------------------------------------------------------------------------
+                | Match Same Lead
+                |--------------------------------------------------------------------------
+                */
+
+                ->where(function ($matchQuery) {
+
+                    $matchQuery
+
+                        ->where(function ($leadMatch) {
+
+                            $leadMatch
+                                ->whereNotNull(
+                                    'call_histories.lead_id'
+                                )
+                                ->whereColumn(
+                                    'later_history.lead_id',
+                                    'call_histories.lead_id'
+                                );
+                        })
+
+                        ->orWhere(function ($mobileMatch) {
+
+                            $mobileMatch
+                                ->whereNull(
+                                    'call_histories.lead_id'
+                                )
+                                ->whereNull(
+                                    'later_history.lead_id'
+                                )
+                                ->whereNotNull(
+                                    'call_histories.mobile'
+                                )
+                                ->where(
+                                    'call_histories.mobile',
+                                    '!=',
+                                    ''
+                                )
+                                ->whereColumn(
+                                    'later_history.mobile',
+                                    'call_histories.mobile'
+                                )
+                                ->whereColumn(
+                                    'later_history.user_id',
+                                    'call_histories.user_id'
+                                );
+                        });
+                })
+
+                /*
+                |--------------------------------------------------------------------------
+                | Check Not Interested After Demo Sent
+                |--------------------------------------------------------------------------
+                | Use call_at, fallback to created_at.
+                | If timestamps are equal, compare history ID.
+                */
+
+                ->where(function ($dateQuery) {
+
+                    $dateQuery->whereRaw("
+                        COALESCE(
+                            later_history.call_at,
+                            later_history.created_at
+                        ) >
+                        COALESCE(
+                            call_histories.call_at,
+                            call_histories.created_at
+                        )
+                    ")
+
+                    ->orWhere(function ($sameTimeQuery) {
+
+                        $sameTimeQuery->whereRaw("
+                            COALESCE(
+                                later_history.call_at,
+                                later_history.created_at
+                            ) =
+                            COALESCE(
+                                call_histories.call_at,
+                                call_histories.created_at
+                            )
+                        ")
+
+                        ->whereColumn(
+                            'later_history.id',
+                            '>',
+                            'call_histories.id'
+                        );
+                    });
+                });
+        })
+
+        /*
+        |--------------------------------------------------------------------------
+        | Unique Demo Sent Count
+        |--------------------------------------------------------------------------
+        */
+
+        ->selectRaw("
+            COUNT(DISTINCT
+                CASE
+                    WHEN call_histories.lead_id IS NOT NULL
+                        THEN CONCAT(
+                            'lead:',
+                            call_histories.lead_id
+                        )
+
+                    WHEN call_histories.mobile IS NOT NULL
+                        AND call_histories.mobile != ''
+                        THEN CONCAT(
+                            'mobile:',
+                            call_histories.mobile
+                        )
+
+                    ELSE CONCAT(
+                        'history:',
+                        call_histories.id
+                    )
+                END
+            ) as total
+        ")
+        ->toBase()
+        ->first();
+
+    $demoSentCount = (int) ($demoSentCount->total ?? 0);
+
+    /*
+    |--------------------------------------------------------------------------
+    | Add Demo Sent Count
+    |--------------------------------------------------------------------------
+    */
+
+    $callStatusCounts->put(
+        'demo_sent',
+        $demoSentCount
+    );
+
+    /*
+    |--------------------------------------------------------------------------
+    | Total Call History Count
+    |--------------------------------------------------------------------------
+    */
+
+    $totalCallHistory = (int) $callStatusCounts->sum();
 
     /*
     |--------------------------------------------------------------------------
@@ -2608,7 +2974,12 @@ public function history(Request $request)
         ->paginate($filters['per_page'] ?? 25)
         ->withQueryString();
 
-    // Add Lead Information
+    /*
+    |--------------------------------------------------------------------------
+    | Add Lead Information
+    |--------------------------------------------------------------------------
+    */
+
     $history->getCollection()->transform(
         function (CallHistory $item) {
 
@@ -2622,7 +2993,12 @@ public function history(Request $request)
         }
     );
 
-    // Final Response
+    /*
+    |--------------------------------------------------------------------------
+    | Final Response
+    |--------------------------------------------------------------------------
+    */
+
     return response()->json([
         'success' => true,
         'message' => 'Call history fetched.',
@@ -2634,6 +3010,7 @@ public function history(Request $request)
         'data' => $history,
     ]);
 }
+
 
 
 
