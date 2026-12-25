@@ -312,11 +312,17 @@ class CallingCrmController extends Controller
             $overviewQuery, $overviewFilters, $withoutLead, $today, $reportTimezone, $storageTimezone
         );
 
+        // Total calls include every actual call record, even if the lead
+        // was subsequently marked as sold. Other cards keep their existing scope.
+        $totalCallsQuery = clone $baseQuery;
+        $this->applyReportFilters(
+            $totalCallsQuery, $overviewFilters, $withoutLead, $today, $reportTimezone, $storageTimezone
+        );
+        $totalCallsQuery->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status']);
+
         $filteredOverview = $this->overview($this->countCallsByStatus(clone $overviewQuery));
         // Manual refusal outcomes count toward Not Interested, not phone calls.
-        $filteredOverview['total'] = (clone $overviewQuery)
-            ->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status'])
-            ->count();
+        $filteredOverview['total'] = (clone $totalCallsQuery)->count('call_histories.id');
         $filteredOverview['missed'] = $this->missedCalls(clone $overviewQuery)->count();
 
         // Preserve the original two overviews on the initial page only.
@@ -331,9 +337,13 @@ class CallingCrmController extends Controller
                 $today->addDay()->setTimezone($storageTimezone)
             );
             $todayOverview = $this->overview($this->countCallsByStatus(clone $todayQuery));
-            $todayOverview['total'] = (clone $todayQuery)
-                ->whereRaw("COALESCE(call_histories.call_type, '') <> ?", ['manual_status'])
-                ->count();
+            $todayTotalCallsQuery = clone $totalCallsQuery;
+            $this->withinCallDates(
+                $todayTotalCallsQuery,
+                $today->setTimezone($storageTimezone),
+                $today->addDay()->setTimezone($storageTimezone)
+            );
+            $todayOverview['total'] = $todayTotalCallsQuery->count('call_histories.id');
             $todayOverview['missed'] = $this->missedCalls(clone $todayQuery)->count();
         }
 

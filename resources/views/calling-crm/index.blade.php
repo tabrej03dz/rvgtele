@@ -62,7 +62,7 @@
         ],
         [
             'key' => 'total',
-            'label' => 'Total Calling',
+            'label' => 'Calls',
             'status' => null,
             'color' => 'blue',
             'icon' => 'phone',
@@ -1114,6 +1114,9 @@
                                 {{ number_format($cardCount) }}
 
                             </strong>
+                            @if($card['key'] === 'total')
+                                <span class="cr-detail">All call attempts, including repeat calls</span>
+                            @endif
 
                         </div>
 
@@ -1559,6 +1562,9 @@
 
                     {{ number_format($histories->total()) }}
                     {{ $withoutLead ? 'calls' : 'leads' }}
+                    @if(!$withoutLead)
+                        <span class="cr-detail">One row per lead; total calls above include repeat calls and sold leads.</span>
+                    @endif
 
                 </p>
 
