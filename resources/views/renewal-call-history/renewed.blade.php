@@ -188,7 +188,7 @@
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="{{ $c0anUndoRenewed ? 6 : 5 }}" class="px-4 py-10 text-center text-slate-600">
+                                <td colspan="{{ $canUndoRenewed ? 6 : 5 }}" class="px-4 py-10 text-center text-slate-600">
                                     No renewed leads found.
                                 </td>
                             </tr>
