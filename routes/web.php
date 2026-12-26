@@ -164,6 +164,9 @@ Route::prefix('renewal-web-reminders')
         Route::post('/bulk-assign', 'bulkAssign')
             ->name('bulk-assign');
 
+        Route::post('/reset-pending', 'resetPending')
+            ->name('reset-pending');
+
         Route::get('/{renewalLead}', 'show')
             ->whereNumber('renewalLead')
             ->name('show');
