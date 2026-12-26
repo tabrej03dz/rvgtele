@@ -88,11 +88,47 @@ class RenewalLeadRecycling
     }
 
     /**
-     * A lead can go to the current employee if they have never called it,
-     * OR if no other eligible renewal employee can make a first attempt.
+     * A previous caller may retry if their most recent outgoing CRM
+     * feedback was No Answer. Ignore dial/dialed device logs: those are
+     * attempts, not the final CRM feedback. Order by actual call time,
+     * falling back to creation time, and use ID to break ties.
      *
-     * This scope does not remove the caller's refusal, pending-status,
-     * assignment, same-day, package, freeze or archive restrictions.
+     * Matching the latest feedback (rather than any older No Answer)
+     * prevents an old no-answer record from overriding a subsequent
+     * Demo Sent, Interested or Not Interested outcome.
+     */
+    private static function latestNoAnswerFeedback(int $companyId, int $userId): QueryBuilder
+    {
+        $latestFeedbackId = DB::table('renewal_call_histories')
+            ->select('renewal_call_histories.id')
+            ->where('renewal_call_histories.company_id', $companyId)
+            ->whereColumn('renewal_call_histories.renewal_lead_id', 'renewal_leads.id')
+            ->where('renewal_call_histories.user_id', $userId)
+            ->where('renewal_call_histories.direction', 'outgoing')
+            ->where(function (QueryBuilder $history): void {
+                $history->whereNull('renewal_call_histories.call_type')
+                    ->orWhereNotIn('renewal_call_histories.call_type', ['dial', 'dialed']);
+            })
+            ->orderByRaw('COALESCE(renewal_call_histories.call_at, renewal_call_histories.created_at) DESC')
+            ->orderByDesc('renewal_call_histories.id')
+            ->limit(1);
+
+        return DB::table('renewal_call_histories as latest_feedback')
+            ->selectRaw('1')
+            ->where('latest_feedback.id', '=', $latestFeedbackId)
+            ->whereIn(
+                DB::raw("LOWER(REPLACE(REPLACE(TRIM(latest_feedback.call_status), ' ', '_'), '-', '_'))"),
+                array_keys(self::OUTCOMES, 'no_answer', true)
+            );
+    }
+
+    /**
+     * Eligible when the employee has never called the lead, their most
+     * recent outgoing feedback was No Answer, or no other eligible
+     * renewal employee can make a first attempt.
+     *
+     * The existing pending-status, assignment, same-day, refusal,
+     * package, freeze, archive and recycling restrictions remain in force.
      */
     public static function applyCallerRotation(Builder $query, int $companyId, int $userId): Builder
     {
@@ -115,17 +151,21 @@ class RenewalLeadRecycling
             })
             ->selectRaw('1');
 
-        return $query->where(function (Builder $leads) use ($companyId, $userId, $untriedEmployees): void {
+        $latestNoAnswer = self::latestNoAnswerFeedback($companyId, $userId);
+
+        return $query->where(function (Builder $leads) use ($companyId, $userId, $untriedEmployees, $latestNoAnswer): void {
             $leads->whereDoesntHave(
                 'callHistories',
                 fn (Builder $history) => self::employeeTrial($history, $companyId, $userId)
-            )->orWhereNotExists($untriedEmployees->toBase());
+            )
+                ->orWhereExists($latestNoAnswer)
+                ->orWhereNotExists($untriedEmployees->toBase());
         });
     }
 
     /**
      * Within the existing assigned/unassigned pools, show first-attempt
-     * leads before repeat-attempt leads that have completed their rotation.
+     * leads before eligible No Answer retries and other repeat attempts.
      */
     public static function prioritizeFirstAttempts(Builder $query, int $companyId, int $userId): Builder
     {
@@ -207,7 +247,8 @@ class RenewalLeadRecycling
         }
 
         // Use the same previous-caller rule for manual and bulk assignment.
-        // The caller is eligible again once no other untried worker remains.
+        // No Answer retries are allowed; other repeat attempts still require
+        // that no eligible untried worker remains.
         $canRotate = self::applyCallerRotation(
             RenewalLead::query()->whereKey($lead->id),
             (int) $lead->company_id,
