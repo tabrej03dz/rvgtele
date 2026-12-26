@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Lead;
 use Illuminate\Http\Request;
 use App\Models\CallHistory;
+use App\Services\CallingActivityService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
@@ -169,7 +170,7 @@ class CallingCrmController extends Controller
             'call_duration' => 'nullable|integer',
             'mobile' => 'nullable|string|max:30',
             'direction' => 'nullable|in:incoming,outgoing',
-            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected',
+            'call_type' => 'nullable|in:incoming,outgoing,missed,rejected,dialed,dial',
             'call_at' => 'nullable|date_format:Y-m-d H:i:s',
             'client_call_id' => 'nullable|uuid',
         ]);
@@ -254,6 +255,12 @@ class CallingCrmController extends Controller
 
         $direction = $validated['direction'] ?? null;
         $callType = $validated['call_type'] ?? null;
+        $explicitDial = in_array($callType, ['dialed', 'dial'], true);
+
+        // Normal history/reporting uses outgoing for manual dial calls.
+        if ($explicitDial) {
+            $callType = 'outgoing';
+        }
 
         $typeDirection = match ($callType) {
             'outgoing' => 'outgoing',
@@ -271,6 +278,13 @@ class CallingCrmController extends Controller
         $direction ??= $typeDirection;
         $callType ??= $direction;
         $clientCallId = $validated['client_call_id'] ?? null;
+        $isDialedCall = $direction === 'outgoing' && (!$isLeadStatusUpdate || $explicitDial);
+
+        // An older renewal dial pad may use the generic normal endpoint.
+        // Keep its call evidence, but do not assign or change a normal lead.
+        if (!$isLeadStatusUpdate && $isDialedCall && $user->lead_work_type === 'renewal') {
+            $leadContact = null;
+        }
 
         if ($clientCallId) {
             $existing = CallHistory::query()
@@ -284,6 +298,10 @@ class CallingCrmController extends Controller
                         'success' => false,
                         'message' => 'Call ID belongs to another number.',
                     ], 409);
+                }
+
+                if ($isDialedCall) {
+                    CallingActivityService::recordDialedActivity($userId, $existing);
                 }
 
                 return response()->json([
@@ -326,7 +344,8 @@ class CallingCrmController extends Controller
                 $clientCallId,
                 $callAt,
                 $recordingPath,
-                $validated
+                $validated,
+                $isDialedCall
             ) {
                 if ($leadContact) {
 
@@ -375,7 +394,7 @@ class CallingCrmController extends Controller
                 }
 
                 // Save call history
-                return CallHistory::create([
+                $history = CallHistory::create([
                     'lead_id' => $leadContact?->id,
                     'user_id' => $userId,
                     'mobile' => $mobile,
@@ -388,6 +407,12 @@ class CallingCrmController extends Controller
                     'remarks' => $validated['remarks'] ?? null,
                     'call_duration' => $validated['call_duration'] ?? null,
                 ]);
+
+                if ($isDialedCall) {
+                    CallingActivityService::recordDialedActivity($userId, $history);
+                }
+
+                return $history;
             });
 
             // if ($isLeadStatusUpdate) {
@@ -446,6 +471,10 @@ class CallingCrmController extends Controller
                 : null;
 
             if ($existing && $existing->mobile === $mobile) {
+                if ($isDialedCall) {
+                    CallingActivityService::recordDialedActivity($userId, $existing);
+                }
+
                 return response()->json([
                     'success' => true,
                     'duplicate' => true,

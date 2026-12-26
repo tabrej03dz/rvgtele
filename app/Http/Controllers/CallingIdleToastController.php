@@ -128,19 +128,24 @@ class CallingIdleToastController extends Controller
                 ->whereRaw("COALESCE(call_type, '') <> ?", ['manual_status']);
 
             if ($isRenewal) {
-                $history->where('company_id', $companyId)->where('direction', 'outgoing');
+                $history->where('company_id', $companyId)->where(function ($q) {
+                    $q->where('direction', 'outgoing')
+                        ->orWhere(fn ($legacy) => $legacy->whereNull('direction')
+                            ->whereIn('call_type', ['dialed', 'dial']));
+                });
             } else {
                 $history->where(function ($q) {
                     $q->where('direction', 'outgoing')
                         ->orWhere(function ($legacy) {
                             $legacy->whereNull('direction')
                                 ->where(fn ($types) => $types->whereNull('call_type')
-                                    ->orWhere('call_type', 'outgoing'));
+                                    ->orWhereIn('call_type', ['outgoing', 'dialed', 'dial']));
                         });
                 });
             }
 
             $candidates[] = $history->max(DB::raw($historyTime));
+            $candidates[] = $activity->latestOtherModuleDialedCall($userId, $isRenewal, $now);
 
             if (!$isRenewal) {
                 $logTime = 'COALESCE(l.ended_at, l.started_at, l.created_at)';

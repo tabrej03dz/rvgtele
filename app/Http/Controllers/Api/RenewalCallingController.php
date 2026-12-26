@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\RenewalCallHistory;
 use App\Models\RenewalLead;
 use App\Services\RenewalLeadRecycling;
+use App\Services\CallingActivityService;
 use App\Support\RenewalLeadHistoryData;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -517,6 +518,10 @@ public function findByNumber(Request $request): JsonResponse
         }
 
         $callType ??= $direction;
+        // A number-only outgoing request is a manual dial, not lead feedback.
+        if ($renewalLead === null && $direction === 'outgoing') {
+            $callType = 'dialed';
+        }
         $lookupByNumber = $direction === 'incoming' || $callType === 'dialed';
         $mobile = $this->normalize($input['mobile'] ?? null);
         $status = strtolower(trim($input['call_status'] ?? ''));
@@ -583,6 +588,10 @@ public function findByNumber(Request $request): JsonResponse
                         throw ValidationException::withMessages([
                             'client_call_id' => 'This call ID is already used for another call.',
                         ]);
+                    }
+
+                    if ($direction === 'outgoing') {
+                        CallingActivityService::recordDialedActivity((int) $user->id, $existing);
                     }
 
                     return ['history' => $existing, 'duplicate' => true];
@@ -688,6 +697,10 @@ public function findByNumber(Request $request): JsonResponse
                     } elseif ($lookupByNumber) {
                         $recycling->recordOutgoingCall($lead, $effectiveCallAt);
                     }
+                }
+
+                if ($lookupByNumber && $direction === 'outgoing') {
+                    CallingActivityService::recordDialedActivity((int) $user->id, $history);
                 }
 
                 return ['history' => $history, 'duplicate' => false];

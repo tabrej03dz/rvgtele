@@ -64,6 +64,100 @@ class CallingActivityService
             ->whereNull('renewal_leads.source_archived_at');
     }
 
+    /**
+     * A saved manual dial belongs to the employee's configured calling lane,
+     * even when an older dial pad submits it through the other API.
+     * Never advance the timer to the time of a duplicate/retry.
+     */
+    public static function recordDialedActivity(int $userId, object $history): void
+    {
+        if ($history->direction !== 'outgoing') {
+            return;
+        }
+
+        $user = DB::table('users')
+            ->where('id', $userId)
+            ->where('is_active', 1)
+            ->where('company_id', '>', 0)
+            ->first(['lead_work_type']);
+
+        if (!$user || !in_array($user->lead_work_type, ['normal', 'renewal'], true)) {
+            return;
+        }
+
+        $table = self::stateTable($user->lead_work_type === 'renewal');
+        $now = CarbonImmutable::now(config('app.timezone'))->startOfSecond();
+        $dayStart = $now->setTimezone('Asia/Kolkata')->startOfDay()->setTimezone($now->timezone);
+        $at = CarbonImmutable::parse($history->call_at ?? $history->created_at, $now->timezone);
+
+        if (!$at->betweenIncluded($dayStart, $now)) {
+            return;
+        }
+
+        // If call_at is the call start, include its duration; never go past
+        // the time the history was actually saved or the current time.
+        $savedAt = CarbonImmutable::parse($history->updated_at ?? $history->created_at, $now->timezone);
+        $end = $at->addSeconds(max(0, (int) ($history->call_duration ?? 0)));
+        if ($savedAt->lessThan($end)) {
+            $end = $savedAt;
+        }
+        if ($now->lessThan($end)) {
+            $end = $now;
+        }
+        if ($end->greaterThan($at)) {
+            $at = $end;
+        }
+
+        DB::table($table)->insertOrIgnore(['user_id' => $userId]);
+        DB::table($table)->where('user_id', $userId)
+            ->where(function ($query) use ($at) {
+                $query->whereNull('last_call_activity_at')
+                    ->orWhere('last_call_activity_at', '<', $at);
+            })
+            ->update(['last_call_activity_at' => $at]);
+    }
+
+    /**
+     * Recover recognizable manual dial records saved in the other lane.
+     * Do not count other-module CRM feedback or incoming calls.
+     */
+    public function latestOtherModuleDialedCall(
+        int $userId,
+        bool $renewal,
+        CarbonImmutable $now
+    ): ?string {
+        $dayStart = $now->setTimezone('Asia/Kolkata')->startOfDay()->setTimezone($now->timezone);
+        $otherRenewal = !$renewal;
+        $table = $otherRenewal ? 'renewal_call_histories' : 'call_histories';
+        $leadKey = $otherRenewal ? 'renewal_lead_id' : 'lead_id';
+        $time = 'COALESCE(call_at, created_at)';
+
+        $query = DB::table($table)
+            ->where('user_id', $userId)
+            ->whereRaw("$time BETWEEN ? AND ?", [$dayStart, $now])
+            ->whereNotNull('mobile')
+            ->where('mobile', '<>', '')
+            ->where(function ($calls) use ($leadKey) {
+                $calls->where(function ($dialed) {
+                    $dialed->whereIn('call_type', ['dialed', 'dial'])
+                        ->where(fn ($direction) => $direction
+                            ->where('direction', 'outgoing')->orWhereNull('direction'));
+                })->orWhere(function ($legacy) use ($leadKey) {
+                    $legacy->whereNull($leadKey)
+                        ->whereNotNull('client_call_id')
+                        ->where('direction', 'outgoing')
+                        ->where(fn ($type) => $type->whereNull('call_type')
+                            ->orWhere('call_type', 'outgoing'));
+                });
+            });
+
+        if ($otherRenewal) {
+            $query->whereIn('company_id', DB::table('users')->where('id', $userId)->select('company_id'));
+        }
+
+        return $query->max(DB::raw($time));
+    }
+
     public function snapshot(
         int $userId,
         object $state,
@@ -88,8 +182,11 @@ class CallingActivityService
             ->whereRaw("$historyTime BETWEEN ? AND ?", $bounds);
 
         if ($renewal) {
-            $history->where('h.direction', 'outgoing')
-                ->whereIn('h.company_id', DB::table('users')
+            $history->where(function ($query) {
+                $query->where('h.direction', 'outgoing')
+                    ->orWhere(fn ($legacy) => $legacy->whereNull('h.direction')
+                        ->whereIn('h.call_type', ['dialed', 'dial']));
+            })->whereIn('h.company_id', DB::table('users')
                     ->where('id', $userId)
                     ->select('company_id'));
         } else {
@@ -99,11 +196,13 @@ class CallingActivityService
                         $legacy->whereNull('h.direction')
                             ->where(function ($types) {
                                 $types->whereNull('h.call_type')
-                                    ->orWhere('h.call_type', 'outgoing');
+                                    ->orWhereIn('h.call_type', ['outgoing', 'dialed', 'dial']);
                             });
                     });
             });
         }
+
+        $history->whereRaw("COALESCE(h.call_type, '') <> ?", ['manual_status']);
 
         $latestLogCall = null;
         $logDemos = null;
@@ -141,6 +240,7 @@ class CallingActivityService
             $state->last_call_activity_at,
             (clone $history)->max(DB::raw($historyTime)),
             $latestLogCall,
+            $this->latestOtherModuleDialedCall($userId, $renewal, $now),
         ] as $time) {
             if ($time === null) {
                 continue;

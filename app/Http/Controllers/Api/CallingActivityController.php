@@ -17,6 +17,7 @@ class CallingActivityController extends Controller
         $data = $request->validate([
             'activity_at' => ['required', 'integer'],
             'lead_type' => ['nullable', 'in:normal,renewal'],
+            'call_type' => ['nullable', 'in:outgoing,dialed,dial'],
         ]);
 
         $now = CarbonImmutable::now(config('app.timezone'));
@@ -32,7 +33,16 @@ class CallingActivityController extends Controller
             'activity_at must be a recent Unix timestamp in seconds.',
         );
 
-        $type = $data['lead_type'] ?? 'normal';
+        $configuredType = $request->user()->lead_work_type;
+        $type = $data['lead_type'] ?? (
+            in_array($configuredType, ['normal', 'renewal'], true) ? $configuredType : 'normal'
+        );
+
+        // Explicit manual dial events belong to the configured work type.
+        if (in_array($data['call_type'] ?? null, ['dialed', 'dial'], true)
+            && in_array($configuredType, ['normal', 'renewal'], true)) {
+            $type = $configuredType;
+        }
 
         abort_unless(
             $request->user()->canWorkOnLeads($type),
