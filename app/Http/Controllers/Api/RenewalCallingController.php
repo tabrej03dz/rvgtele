@@ -88,23 +88,20 @@ class RenewalCallingController extends Controller
             ->where('company_id', $companyId)
             ->whereNull('source_archived_at')
             ->where('call_status', 'pending')
-            // Never return a lead already called by this employee.
-            ->whereDoesntHave('callHistories', function ($history) use ($companyId, $userId) {
+            ->where('is_renewed', false)
+            ->whereDoesntHave('callHistories', function ($history) use ($dayStart, $dayEnd, $companyId) {
                 $history->where('company_id', $companyId)
-                    ->where('user_id', $userId)
-                    ->where(function ($calls) {
-                        $calls->where('direction', 'outgoing')
-                            ->orWhereIn('call_type', ['outgoing', 'dial', 'dialed']);
-                    });
-            })
-            ->whereDoesntHave('callHistories', function ($history) use ($dayStart, $dayEnd) {
-                $history->where('call_at', '>=', $dayStart)
+                    ->where('call_at', '>=', $dayStart)
                     ->where('call_at', '<', $dayEnd)
                     ->where('direction', 'outgoing')
                     ->where(function ($calls) {
                         $calls->whereNull('call_type')->orWhereNotIn('call_type', ['dial', 'dialed']);
                     });
             });
+
+        // Counts and Next Lead use this same scope. Previous callers become
+        // eligible only when no untried eligible renewal worker remains.
+        RenewalLeadRecycling::applyCallerRotation($query, $companyId, $userId);
 
         $availablePackages = static function ($packages) {
             $packages->whereNull('source_removed_at')->whereNull('source_package_deleted_at');
@@ -167,8 +164,11 @@ class RenewalCallingController extends Controller
                 $now
             );
 
-            $lead = (clone $query)
-                ->where('assigned_to', $user->id)
+            $lead = RenewalLeadRecycling::prioritizeFirstAttempts(
+                (clone $query)->where('assigned_to', $user->id),
+                (int) $user->company_id,
+                (int) $user->id
+            )
                 ->orderByRaw('CASE WHEN last_called_at IS NULL THEN 0 ELSE 1 END')
                 ->orderBy('last_called_at')
                 ->orderBy('id')
@@ -178,8 +178,11 @@ class RenewalCallingController extends Controller
             $newlyAssigned = false;
 
             if (!$lead) {
-                $lead = (clone $query)
-                    ->whereNull('assigned_to')
+                $lead = RenewalLeadRecycling::prioritizeFirstAttempts(
+                    (clone $query)->whereNull('assigned_to'),
+                    (int) $user->company_id,
+                    (int) $user->id
+                )
                     ->orderByRaw('CASE WHEN last_called_at IS NULL THEN 0 ELSE 1 END')
                     ->orderBy('last_called_at')
                     ->orderBy('id')

@@ -6,6 +6,7 @@ use App\Models\RenewalLead;
 use App\Models\User;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Facades\DB;
 
 class RenewalLeadRecycling
@@ -41,6 +42,97 @@ class RenewalLeadRecycling
         return (bool) $user->is_active
             && (int) $user->company_id > 0
             && $user->canWorkOnLeads('renewal');
+    }
+
+    /**
+     * Rotation pool: explicitly configured renewal workers, plus legacy
+     * calling employees whose lead_work_type has not yet been set.
+     * Inactive accounts, normal-only employees and other companies do
+     * not prevent a renewal lead from being called again.
+     */
+    private static function rotationEmployees(int $companyId): Builder
+    {
+        return User::query()
+            ->where('users.company_id', $companyId)
+            ->where('users.is_active', true)
+            ->where(function (Builder $users): void {
+                $users->where('users.lead_work_type', 'renewal')
+                    ->orWhere(function (Builder $legacy): void {
+                        $legacy->whereNull('users.lead_work_type')
+                            ->whereHas('roles', fn (Builder $roles) => $roles
+                                ->whereIn('name', [...self::EMPLOYEE_ROLES, 'sales_executive']));
+                    });
+            });
+    }
+
+    /**
+     * Match the existing definition of a previous call: CRM outgoing
+     * calls and dial/dialed records. Incoming-only history is not a trial.
+     */
+    private static function outgoingTrial(Builder|QueryBuilder $history): Builder|QueryBuilder
+    {
+        return $history->where(function ($calls): void {
+            $calls->where('renewal_call_histories.direction', 'outgoing')
+                ->orWhereIn('renewal_call_histories.call_type', ['outgoing', 'dial', 'dialed']);
+        });
+    }
+
+    private static function employeeTrial(Builder $history, int $companyId, int $userId): Builder
+    {
+        $history->where('renewal_call_histories.company_id', $companyId)
+            ->where('renewal_call_histories.user_id', $userId);
+
+        self::outgoingTrial($history);
+
+        return $history;
+    }
+
+    /**
+     * A lead can go to the current employee if they have never called it,
+     * OR if no other eligible renewal employee can make a first attempt.
+     *
+     * This scope does not remove the caller's refusal, pending-status,
+     * assignment, same-day, package, freeze or archive restrictions.
+     */
+    public static function applyCallerRotation(Builder $query, int $companyId, int $userId): Builder
+    {
+        $untriedEmployees = self::rotationEmployees($companyId)
+            ->where('users.id', '<>', $userId)
+            ->whereNotExists(function (QueryBuilder $refusals): void {
+                $refusals->selectRaw('1')
+                    ->from('renewal_lead_refusals')
+                    ->whereColumn('renewal_lead_refusals.renewal_lead_id', 'renewal_leads.id')
+                    ->whereColumn('renewal_lead_refusals.user_id', 'users.id');
+            })
+            ->whereNotExists(function (QueryBuilder $history) use ($companyId): void {
+                $history->selectRaw('1')
+                    ->from('renewal_call_histories')
+                    ->where('renewal_call_histories.company_id', $companyId)
+                    ->whereColumn('renewal_call_histories.renewal_lead_id', 'renewal_leads.id')
+                    ->whereColumn('renewal_call_histories.user_id', 'users.id');
+
+                self::outgoingTrial($history);
+            })
+            ->selectRaw('1');
+
+        return $query->where(function (Builder $leads) use ($companyId, $userId, $untriedEmployees): void {
+            $leads->whereDoesntHave(
+                'callHistories',
+                fn (Builder $history) => self::employeeTrial($history, $companyId, $userId)
+            )->orWhereNotExists($untriedEmployees->toBase());
+        });
+    }
+
+    /**
+     * Within the existing assigned/unassigned pools, show first-attempt
+     * leads before repeat-attempt leads that have completed their rotation.
+     */
+    public static function prioritizeFirstAttempts(Builder $query, int $companyId, int $userId): Builder
+    {
+        return $query->withExists([
+            'callHistories as called_by_current_employee' => fn (Builder $history) =>
+                self::employeeTrial($history, $companyId, $userId),
+        ])->orderBy('called_by_current_employee');
     }
 
     public static function outcome(string $status): string
@@ -99,6 +191,10 @@ class RenewalLeadRecycling
             return 'This renewal lead is frozen.';
         }
 
+        if ($lead->is_renewed) {
+            return 'This renewal lead has already been renewed.';
+        }
+
         if (DB::table('renewal_lead_refusals')
             ->where('renewal_lead_id', $lead->id)
             ->where('user_id', $userId)
@@ -108,6 +204,18 @@ class RenewalLeadRecycling
 
         if ($lead->demo_activity_at || $lead->release_at || isset(self::OUTCOMES[self::statusKey($lead->call_status)])) {
             return 'This renewal lead is still in its current assignment period.';
+        }
+
+        // Use the same previous-caller rule for manual and bulk assignment.
+        // The caller is eligible again once no other untried worker remains.
+        $canRotate = self::applyCallerRotation(
+            RenewalLead::query()->whereKey($lead->id),
+            (int) $lead->company_id,
+            $userId
+        )->exists();
+
+        if (!$canRotate) {
+            return 'This employee already called the lead. Assign it to an eligible employee who has not called it yet.';
         }
 
         return null;
