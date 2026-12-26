@@ -75,7 +75,9 @@ class PostImageRenewalSyncController extends Controller
             }
 
             $lead->fill($data['customer']);
-            $lead->source_archived_at = null;
+            // A manual CRM deletion must survive future upstream snapshots.
+            // The local marker is not part of the upstream customer payload.
+            $lead->source_archived_at = $lead->local_deleted_at;
             $lead->save();
 
             $rows = [];

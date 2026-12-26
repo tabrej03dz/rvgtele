@@ -203,6 +203,21 @@
 
         @endif
 
+        <div>
+            <label for="renewal-per-page" class="block text-xs text-slate-500">
+                Records per page (1–{{ $maxPerPage }})
+            </label>
+            <input id="renewal-per-page"
+                type="number"
+                name="per_page"
+                min="1"
+                max="{{ $maxPerPage }}"
+                step="1"
+                required
+                value="{{ $perPage }}"
+                class="w-32 rounded-md border px-3 py-2 text-sm">
+        </div>
+
         <button
             class="rounded-md bg-slate-900 px-4 py-2 text-sm text-white"
         >
@@ -210,7 +225,7 @@
         </button>
 
         <a
-            href="{{ route('renewal-leads.index') }}"
+            href="{{ route('renewal-leads.index', ['per_page' => $perPage]) }}"
             class="px-3 py-2 text-sm text-slate-600"
         >
             Clear
@@ -286,6 +301,17 @@
                 Unassign &amp; Pending Selected
             </button>
 
+            @if($canDelete)
+                <button type="submit"
+                    name="delete_action" value="delete"
+                    formaction="{{ route('renewal-leads.delete') }}"
+                    formnovalidate
+                    disabled
+                    class="renewal-bulk-delete rounded-md bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                    Delete Selected
+                </button>
+            @endif
+
         </form>
 
     @endif
@@ -350,6 +376,7 @@
                                     value="{{ $lead->id }}"
                                     form="renewal-bulk-form"
                                     class="renewal-checkbox"
+                                    data-deletable="{{ $canDelete && !$lead->is_renewed ? '1' : '0' }}"
                                 >
 
                             </td>
@@ -485,6 +512,19 @@
                                         </form>
                                     @endif
                                 @endif
+
+                                @if($canDelete && !$lead->is_renewed)
+                                    <form method="POST"
+                                        action="{{ route('renewal-leads.delete') }}"
+                                        onsubmit="return confirm('Delete this renewal lead from the active list? Its call history will be retained.');">
+                                        @csrf
+                                        <input type="hidden" name="lead_ids[]" value="{{ $lead->id }}">
+                                        <button type="submit"
+                                            class="rounded bg-red-700 px-2 py-1.5 font-medium text-white hover:bg-red-800">
+                                            Delete
+                                        </button>
+                                    </form>
+                                @endif
                             </div>
 
                         </td>
@@ -536,7 +576,13 @@
 
     </div>
 
-    {{ $leads->links() }}
+    <div class="space-y-2">
+        <div class="text-sm text-slate-600">
+            Showing {{ number_format($leads->firstItem() ?? 0) }}–{{ number_format($leads->lastItem() ?? 0) }}
+            of {{ number_format($leads->total()) }} renewal leads
+        </div>
+        {{ $leads->links() }}
+    </div>
 
 </div>
 
@@ -551,6 +597,7 @@ const checkboxes = Array.from(
 
 const bulkButton = document.getElementById('renewal-bulk-button');
 const bulkResetButtons = document.querySelectorAll('.renewal-bulk-reset');
+const bulkDeleteButton = document.querySelector('.renewal-bulk-delete');
 
 function updateRenewalSelectedCount() {
 
@@ -575,6 +622,12 @@ function updateRenewalSelectedCount() {
     bulkResetButtons.forEach(button => {
         button.disabled = count === 0;
     });
+
+    if (bulkDeleteButton) {
+        bulkDeleteButton.disabled = !checkboxes.some(
+            checkbox => checkbox.checked && checkbox.dataset.deletable === '1'
+        );
+    }
 
     if (selectAll) {
 
@@ -621,11 +674,13 @@ if (bulkForm) {
         }
 
         const action = event.submitter?.value;
-        const message = action === 'pending'
-            ? 'Set selected renewal leads to Pending and keep their assignments?'
-            : action === 'unassign_pending'
-                ? 'Unassign selected renewal leads and set their status to Pending?'
-                : 'Assign selected renewal leads?';
+        const message = action === 'delete'
+            ? 'Delete selected eligible renewal leads from the active list? Call history will be retained. Renewed leads will be skipped.'
+            : action === 'pending'
+                ? 'Set selected renewal leads to Pending and keep their assignments?'
+                : action === 'unassign_pending'
+                    ? 'Unassign selected renewal leads and set their status to Pending?'
+                    : 'Assign selected renewal leads?';
 
         if (!confirm(message)) {
             event.preventDefault();

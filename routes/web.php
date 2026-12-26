@@ -167,6 +167,9 @@ Route::prefix('renewal-web-reminders')
         Route::post('/reset-pending', 'resetPending')
             ->name('reset-pending');
 
+        Route::post('/delete', 'deleteSelected')
+            ->name('delete');
+
         Route::get('/{renewalLead}', 'show')
             ->whereNumber('renewalLead')
             ->name('show');

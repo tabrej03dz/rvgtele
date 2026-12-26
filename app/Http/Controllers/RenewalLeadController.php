@@ -28,7 +28,11 @@ class RenewalLeadController extends Controller
         ELSE COALESCE(LOWER(REPLACE(REPLACE(TRIM(renewal_leads.call_status), ' ', '_'), '-', '_')), 'pending')
         END";
 
-    public function index(Request $request): View
+    private const DEFAULT_PER_PAGE = 25;
+
+    private const MAX_PER_PAGE = 500;
+
+    public function index(Request $request): View|RedirectResponse
     {
         $filters = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
@@ -37,6 +41,8 @@ class RenewalLeadController extends Controller
             'assignment' => ['nullable', 'in:assigned,unassigned'],
             'employee_id' => ['nullable', 'integer'],
             'call_status' => ['nullable', 'string', 'max:255'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
+            'page' => ['nullable', 'integer', 'min:1', 'max:2147483647'],
         ]);
 
         $search = trim($filters['q'] ?? '');
@@ -45,6 +51,9 @@ class RenewalLeadController extends Controller
         $callStatusFilter = $filters['call_status'] ?? '';
         $today = today();
         $canAssign = $this->canAssign($request);
+        $canDelete = $this->canDelete($request);
+        $perPage = (int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE);
+        $maxPerPage = self::MAX_PER_PAGE;
 
         $query = $this->companyLeads($request)
             ->openForCalling()
@@ -150,8 +159,19 @@ class RenewalLeadController extends Controller
             ])
             ->orderBy('name')
             ->orderBy('id')
-            ->paginate(25)
+            ->paginate($perPage)
             ->withQueryString();
+
+        // Deletion/reset can empty the final page. Stay on a valid page and
+        // retain the active filters and the previous action's flash message.
+        if ($leads->currentPage() > $leads->lastPage()) {
+            $request->session()->reflash();
+
+            return redirect()->route('renewal-leads.index', array_merge(
+                $request->except('page'),
+                ['page' => $leads->lastPage()]
+            ));
+        }
 
         return view('renewal-leads.index', compact(
             'leads',
@@ -164,7 +184,10 @@ class RenewalLeadController extends Controller
             'allCallStatusCount',
             'employees',
             'assignableEmployees',
-            'canAssign'
+            'canAssign',
+            'canDelete',
+            'perPage',
+            'maxPerPage'
         ));
     }
 
@@ -336,6 +359,76 @@ class RenewalLeadController extends Controller
         return back()->with('success', $message);
     }
 
+    /**
+     * Locally delete a lead by archiving it, retaining all related records.
+     * Postimage sync respects local_deleted_at and cannot reactivate it.
+     */
+    public function deleteSelected(Request $request): RedirectResponse
+    {
+        abort_unless($this->canDelete($request), 403);
+
+        $validated = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1', 'max:' . self::MAX_PER_PAGE],
+            'lead_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+
+        $count = DB::transaction(function () use ($request, $validated): int {
+            $leads = $this->companyLeads($request)
+                ->openForCalling()
+                ->whereNull('source_archived_at')
+                ->whereNull('local_deleted_at')
+                ->where('is_renewed', false)
+                ->whereKey($validated['lead_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $now = now();
+
+            foreach ($leads as $lead) {
+                // Use the existing archive flag so every existing calling,
+                // dashboard, assignment, reminder and recycling query excludes it.
+                $lead->forceFill([
+                    'local_deleted_at' => $now,
+                    'source_archived_at' => $now,
+                    'assigned_to' => null,
+                    'assigned_by' => null,
+                    'assigned_at' => null,
+                    'release_at' => null,
+                    'demo_activity_at' => null,
+                ])->save();
+            }
+
+            // Stop outstanding reminders without deleting their remarks/history.
+            if ($leads->isNotEmpty()) {
+                DB::table('renewal_call_reminders')
+                    ->where('company_id', $this->companyId($request))
+                    ->whereIn('renewal_lead_id', $leads->modelKeys())
+                    ->whereNull('dismissed_at')
+                    ->whereNull('published_at')
+                    ->update([
+                        'dismissed_at' => now('UTC')->toDateTimeString(),
+                        'updated_at' => $now,
+                    ]);
+            }
+
+            return $leads->count();
+        }, 3);
+
+        if ($count === 0) {
+            return back()->with('error', 'No eligible renewal leads were found to delete.');
+        }
+
+        $skipped = count($validated['lead_ids']) - $count;
+        $message = "{$count} renewal lead(s) deleted from the active list. Call history retained.";
+
+        if ($skipped > 0) {
+            $message .= " {$skipped} ineligible selection(s) skipped.";
+        }
+
+        return back()->with('success', $message);
+    }
+
     public function history(Request $request, int $renewalLead)
     {
         $lead = $this->companyLeads($request)
@@ -434,6 +527,15 @@ class RenewalLeadController extends Controller
     private function canAssign(Request $request): bool
     {
         return $request->user()->hasAnyRole(['super_admin', 'owner', 'admin']);
+    }
+
+    private function canDelete(Request $request): bool
+    {
+        $user = $request->user();
+
+        return (bool) $user->is_active
+            && $this->canAssign($request)
+            && ($user->hasRole('super_admin') || $user->can('leads.delete'));
     }
 
     private function companyLeads(Request $request): Builder
