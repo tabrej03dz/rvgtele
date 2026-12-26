@@ -7,6 +7,7 @@ use App\Models\RenewalLead;
 use App\Models\User;
 use App\Services\RenewalLeadRecycling;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -14,6 +15,19 @@ use Illuminate\View\View;
 
 class RenewalLeadController extends Controller
 {
+    // Match legacy spellings to the canonical status used by the calling API.
+    private const STATUS_KEY_SQL = "CASE LOWER(REPLACE(REPLACE(TRIM(renewal_leads.call_status), ' ', '_'), '-', '_'))
+        WHEN 'not_answer' THEN 'no_answer'
+        WHEN 'not_answered' THEN 'no_answer'
+        WHEN 'not_anwered' THEN 'no_answer'
+        WHEN 'no_answered' THEN 'no_answer'
+        WHEN 'unanswered' THEN 'no_answer'
+        WHEN 'demo_send' THEN 'demo_sent'
+        WHEN 'intrested' THEN 'interested'
+        WHEN '' THEN 'pending'
+        ELSE COALESCE(LOWER(REPLACE(REPLACE(TRIM(renewal_leads.call_status), ' ', '_'), '-', '_')), 'pending')
+        END";
+
     public function index(Request $request): View
     {
         $filters = $request->validate([
@@ -22,23 +36,19 @@ class RenewalLeadController extends Controller
             'customer_status' => ['nullable', 'in:active,inactive'],
             'assignment' => ['nullable', 'in:assigned,unassigned'],
             'employee_id' => ['nullable', 'integer'],
+            'call_status' => ['nullable', 'string', 'max:255'],
         ]);
 
         $search = trim($filters['q'] ?? '');
         $packageFilter = $filters['package'] ?? '';
         $customerStatusFilter = $filters['customer_status'] ?? '';
+        $callStatusFilter = $filters['call_status'] ?? '';
         $today = today();
         $canAssign = $this->canAssign($request);
 
         $query = $this->companyLeads($request)
             ->openForCalling()
-            ->whereNull('source_archived_at')
-            ->with('assignedUser:id,name')
-            ->withCount([
-                'packages' => fn (Builder $packages) =>
-                    $packages->whereNull('source_removed_at'),
-                'callHistories',
-            ]);
+            ->whereNull('source_archived_at');
 
         if ($search !== '') {
             $match = '%' . $search . '%';
@@ -82,6 +92,41 @@ class RenewalLeadController extends Controller
             $query->where('assigned_to', $filters['employee_id']);
         }
 
+        // Count all matching leads before applying the selected call-status tab.
+        // Other filters (search, package, customer, assignment and employee) remain active.
+        $callStatusCounts = (clone $query)
+            ->selectRaw(self::STATUS_KEY_SQL . ' AS status_key, COUNT(*) AS total')
+            ->groupByRaw(self::STATUS_KEY_SQL)
+            ->pluck('total', 'status_key');
+
+        $callStatusTabs = [
+            '' => 'All',
+            'pending' => 'Pending',
+            'no_answer' => 'Not Answered',
+            'demo_sent' => 'Demo Sent',
+            'not_interested' => 'Not Interested',
+            'interested' => 'Interested',
+            'converted' => 'Converted',
+        ];
+
+        // Keep uncommon/legacy statuses visible rather than silently hiding them.
+        foreach ($callStatusCounts->keys()->sort() as $status) {
+            $status = (string) $status;
+            if (!array_key_exists($status, $callStatusTabs)) {
+                $callStatusTabs[$status] = ucwords(str_replace('_', ' ', $status));
+            }
+        }
+
+        if ($callStatusFilter !== '' && !array_key_exists($callStatusFilter, $callStatusTabs)) {
+            $callStatusTabs[$callStatusFilter] = ucwords(str_replace('_', ' ', $callStatusFilter));
+        }
+
+        $allCallStatusCount = (int) $callStatusCounts->sum();
+
+        if ($callStatusFilter !== '') {
+            $query->whereRaw('(' . self::STATUS_KEY_SQL . ') = ?', [$callStatusFilter]);
+        }
+
         $employees = $canAssign
             ? User::query()
                 ->where('company_id', $this->companyId($request))
@@ -94,7 +139,16 @@ class RenewalLeadController extends Controller
             ? $this->assignableEmployees($request)->orderBy('name')->get(['id', 'name'])
             : collect();
 
-        $leads = $query->orderBy('name')
+        $leads = $query
+            ->select('renewal_leads.*')
+            ->selectRaw(self::STATUS_KEY_SQL . ' AS status_key')
+            ->with('assignedUser:id,name')
+            ->withCount([
+                'packages' => fn (Builder $packages) =>
+                    $packages->whereNull('source_removed_at'),
+                'callHistories',
+            ])
+            ->orderBy('name')
             ->orderBy('id')
             ->paginate(25)
             ->withQueryString();
@@ -104,6 +158,10 @@ class RenewalLeadController extends Controller
             'search',
             'packageFilter',
             'customerStatusFilter',
+            'callStatusFilter',
+            'callStatusTabs',
+            'callStatusCounts',
+            'allCallStatusCount',
             'employees',
             'assignableEmployees',
             'canAssign'
@@ -212,6 +270,70 @@ class RenewalLeadController extends Controller
             $count > 0 ? 'success' : 'error',
             "{$count} renewal leads assigned. {$skipped} skipped."
         );
+    }
+
+    /**
+     * Reset selected leads to Pending, optionally returning them to the pool.
+     * Never delete recordings, call histories, or refusal records.
+     */
+    public function resetPending(Request $request): RedirectResponse
+    {
+        abort_unless($this->canAssign($request) && $request->user()->is_active, 403);
+
+        $validated = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1', 'max:500'],
+            'lead_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+            'reset_action' => ['required', 'in:pending,unassign_pending'],
+        ]);
+
+        $unassign = $validated['reset_action'] === 'unassign_pending';
+
+        $count = DB::transaction(function () use ($request, $validated, $unassign): int {
+            $leads = $this->companyLeads($request)
+                ->openForCalling()
+                ->whereNull('source_archived_at')
+                ->where('is_renewed', false)
+                ->whereKey($validated['lead_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($leads as $lead) {
+                // Clear call-status retention; otherwise recycling can undo the reset.
+                $values = [
+                    'call_status' => 'pending',
+                    'release_at' => null,
+                    'demo_activity_at' => null,
+                ];
+
+                if ($unassign) {
+                    $values += [
+                        'assigned_to' => null,
+                        'assigned_by' => null,
+                        'assigned_at' => null,
+                    ];
+                }
+
+                $lead->forceFill($values)->save();
+            }
+
+            return $leads->count();
+        }, 3);
+
+        if ($count === 0) {
+            return back()->with('error', 'No eligible renewal leads were found to reset.');
+        }
+
+        $skipped = count($validated['lead_ids']) - $count;
+        $message = $unassign
+            ? "{$count} renewal lead(s) unassigned and set to Pending."
+            : "{$count} renewal lead(s) set to Pending; assignment retained.";
+
+        if ($skipped > 0) {
+            $message .= " {$skipped} ineligible selection(s) skipped.";
+        }
+
+        return back()->with('success', $message);
     }
 
     public function history(Request $request, int $renewalLead)

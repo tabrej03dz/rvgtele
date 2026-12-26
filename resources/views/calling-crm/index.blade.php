@@ -2894,6 +2894,7 @@ document.addEventListener('DOMContentLoaded', function () {
         init();
     }
 })();
+
 </script>
 
 @endsection

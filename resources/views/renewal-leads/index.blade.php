@@ -42,6 +42,34 @@
 
 
 
+    {{-- Call status tabs: counts respect all other active filters. --}}
+    <div class="flex flex-wrap gap-2 rounded-xl border bg-white p-3">
+        @foreach($callStatusTabs as $status => $label)
+            @php
+                $status = (string) $status;
+                $isActive = $callStatusFilter === $status;
+                $tabQuery = request()->except(['page', 'call_status']);
+                if ($status !== '') {
+                    $tabQuery['call_status'] = $status;
+                }
+                $count = $status === ''
+                    ? $allCallStatusCount
+                    : (int) $callStatusCounts->get($status, 0);
+            @endphp
+
+            <a href="{{ route('renewal-leads.index', $tabQuery) }}"
+                @if($isActive) aria-current="page" @endif
+                class="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium
+                    {{ $isActive ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100' }}">
+                {{ $label }}
+                <span class="rounded-full px-2 py-0.5 text-xs font-semibold
+                    {{ $isActive ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-800' }}">
+                    {{ number_format($count) }}
+                </span>
+            </a>
+        @endforeach
+    </div>
+
     {{-- Filters --}}
 
     <form
@@ -49,6 +77,8 @@
         action="{{ route('renewal-leads.index') }}"
         class="flex flex-wrap items-end gap-2 rounded-xl border bg-white p-3"
     >
+
+        <input type="hidden" name="call_status" value="{{ $callStatusFilter }}">
 
         <div class="flex-1 min-w-48">
 
@@ -238,6 +268,24 @@
                 Assign Selected
             </button>
 
+            <button type="submit"
+                name="reset_action" value="pending"
+                formaction="{{ route('renewal-leads.reset-pending') }}"
+                formnovalidate
+                disabled
+                class="renewal-bulk-reset rounded-md bg-amber-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                Set Pending Selected
+            </button>
+
+            <button type="submit"
+                name="reset_action" value="unassign_pending"
+                formaction="{{ route('renewal-leads.reset-pending') }}"
+                formnovalidate
+                disabled
+                class="renewal-bulk-reset rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                Unassign &amp; Pending Selected
+            </button>
+
         </form>
 
     @endif
@@ -374,7 +422,7 @@
 
                             <span class="rounded bg-slate-100 px-2 py-1 font-medium">
 
-                                {{ ucwords(str_replace('_', ' ', $lead->call_status)) }}
+                                {{ $callStatusTabs[$lead->status_key] ?? ucwords(str_replace('_', ' ', $lead->status_key)) }}
 
                             </span>
 
@@ -408,6 +456,35 @@
                                     View History
                                 </button>
 
+                                @if($canAssign && !$lead->is_renewed)
+                                    @if($lead->call_status !== 'pending' || $lead->release_at || $lead->demo_activity_at)
+                                        <form method="POST"
+                                            action="{{ route('renewal-leads.reset-pending') }}"
+                                            onsubmit="return confirm('Set this renewal lead to Pending and keep its assignment?');">
+                                            @csrf
+                                            <input type="hidden" name="lead_ids[]" value="{{ $lead->id }}">
+                                            <input type="hidden" name="reset_action" value="pending">
+                                            <button type="submit"
+                                                class="rounded bg-amber-50 px-2 py-1.5 font-medium text-amber-800 hover:bg-amber-100">
+                                                Set Pending
+                                            </button>
+                                        </form>
+                                    @endif
+
+                                    @if($lead->assigned_to || $lead->call_status !== 'pending' || $lead->release_at || $lead->demo_activity_at)
+                                        <form method="POST"
+                                            action="{{ route('renewal-leads.reset-pending') }}"
+                                            onsubmit="return confirm('Unassign this renewal lead and set its status to Pending?');">
+                                            @csrf
+                                            <input type="hidden" name="lead_ids[]" value="{{ $lead->id }}">
+                                            <input type="hidden" name="reset_action" value="unassign_pending">
+                                            <button type="submit"
+                                                class="rounded bg-red-50 px-2 py-1.5 font-medium text-red-700 hover:bg-red-100">
+                                                Unassign &amp; Pending
+                                            </button>
+                                        </form>
+                                    @endif
+                                @endif
                             </div>
 
                         </td>
@@ -473,6 +550,7 @@ const checkboxes = Array.from(
 );
 
 const bulkButton = document.getElementById('renewal-bulk-button');
+const bulkResetButtons = document.querySelectorAll('.renewal-bulk-reset');
 
 function updateRenewalSelectedCount() {
 
@@ -493,6 +571,10 @@ function updateRenewalSelectedCount() {
 
         bulkButton.disabled = count === 0;
     }
+
+    bulkResetButtons.forEach(button => {
+        button.disabled = count === 0;
+    });
 
     if (selectAll) {
 
@@ -538,8 +620,14 @@ if (bulkForm) {
             return;
         }
 
-        if (!confirm('Assign selected renewal leads?')) {
+        const action = event.submitter?.value;
+        const message = action === 'pending'
+            ? 'Set selected renewal leads to Pending and keep their assignments?'
+            : action === 'unassign_pending'
+                ? 'Unassign selected renewal leads and set their status to Pending?'
+                : 'Assign selected renewal leads?';
 
+        if (!confirm(message)) {
             event.preventDefault();
         }
     });
