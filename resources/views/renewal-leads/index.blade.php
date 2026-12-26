@@ -302,7 +302,7 @@
                 Unassign &amp; Pending Selected
             </button>
 
-            @if($canDelete)
+            {{-- @if($canDelete) --}}
                 <button type="submit"
                     name="delete_action" value="delete"
                     formaction="{{ route('renewal-leads.delete') }}"
@@ -311,7 +311,7 @@
                     class="renewal-bulk-delete rounded-md bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
                     Delete Selected
                 </button>
-            @endif
+            {{-- @endif --}}
 
         </form>
 
