@@ -49,6 +49,49 @@ class RenewalLead extends Model
         ];
     }
 
+    public static function canRequestDeletion(User $user): bool
+    {
+        if (!$user->is_active) {
+            return false;
+        }
+
+        if ($user->hasRole('super_admin')) {
+            return (int) config('postimage_renewals.company_id') > 0;
+        }
+
+        if ((int) $user->company_id < 1) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(['owner', 'admin'])) {
+            return $user->can('leads.delete');
+        }
+
+        // Employees may delete only their own assigned renewal leads.
+        return $user->lead_work_type === 'renewal';
+    }
+
+    public function canBeDeletedBy(User $user): bool
+    {
+        if (!self::canRequestDeletion($user)) {
+            return false;
+        }
+
+        $companyId = $user->hasRole('super_admin')
+            ? (int) config('postimage_renewals.company_id')
+            : (int) $user->company_id;
+
+        return (int) $this->company_id === $companyId
+            && $this->source_archived_at === null
+            && $this->local_deleted_at === null
+            && $this->frozen_at === null
+            && !$this->is_renewed
+            && (
+                $user->hasAnyRole(['super_admin', 'owner', 'admin'])
+                || (int) $this->assigned_to === (int) $user->id
+            );
+    }
+
     public function company(): BelongsTo
     {
         return $this->belongsTo(Company::class);

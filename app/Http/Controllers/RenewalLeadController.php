@@ -397,6 +397,11 @@ class RenewalLeadController extends Controller
                 ->lockForUpdate()
                 ->get();
 
+            // Reuse the same per-lead rules as the web buttons.
+            $leads = $leads->filter(
+                fn (RenewalLead $lead) => $lead->canBeDeletedBy($request->user())
+            );
+
             $now = now();
 
             foreach ($leads as $lead) {
@@ -563,9 +568,7 @@ class RenewalLeadController extends Controller
     {
         $user = $request->user();
 
-        return (bool) $user->is_active
-            && $this->canAssign($request)
-            && ($user->hasRole('super_admin') || $user->can('leads.delete'));
+        return $user && RenewalLead::canRequestDeletion($user);
     }
 
     /**

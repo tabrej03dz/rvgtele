@@ -880,6 +880,9 @@
                                 <td>
                                     <span class="rch-name">
                                         {{ $name }}
+                                        @if($lead?->local_deleted_at)
+                                            <span class="rch-badge rch-red">Deleted Lead</span>
+                                        @endif
                                         @if($lead?->is_hot)
                                             <span class="hot-lead-dot" role="img" aria-label="Hot Lead" title="Hot Lead"></span>
                                         @endif
@@ -945,6 +948,18 @@
                                             <button type="button" class="rch-btn" data-rch-toggle="packages" data-id="{{ $call->id }}" aria-expanded="false">
                                                 View Packages
                                             </button>
+                                        @endif
+                                        @if($lead && $lead->canBeDeletedBy($actor))
+                                            <form method="POST"
+                                                action="{{ route('renewal-leads.delete') }}"
+                                                onsubmit="return confirm('Delete this renewal lead from the active list? Its call history will be retained.');">
+                                                @csrf
+                                                <input type="hidden" name="lead_ids[]" value="{{ $lead->id }}">
+                                                <button type="submit" class="rch-btn"
+                                                    style="background:#fee2e2;color:#b91c1c;border-color:#fecaca;">
+                                                    Delete Lead
+                                                </button>
+                                            </form>
                                         @endif
                                         @if($canMarkRenewed)
                                             <form method="POST"

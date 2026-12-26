@@ -237,12 +237,12 @@
 
     {{-- Bulk Assignment --}}
 
-    @if($canAssign)
+    @if($canAssign || $canDelete)
 
         <form
             id="renewal-bulk-form"
             method="POST"
-            action="{{ route('renewal-leads.bulk-assign') }}"
+            action="{{ route($canAssign ? 'renewal-leads.bulk-assign' : 'renewal-leads.delete') }}"
             class="flex flex-wrap items-center gap-3 rounded-lg border bg-white p-3"
         >
 
@@ -255,6 +255,7 @@
                 0 Selected
             </span>
 
+            @if($canAssign)
             <select
                 name="assigned_to"
                 required
@@ -301,8 +302,9 @@
                 class="renewal-bulk-reset rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
                 Unassign &amp; Pending Selected
             </button>
+            @endif
 
-            {{-- @if($canDelete) --}}
+            @if($canDelete)
                 <button type="submit"
                     name="delete_action" value="delete"
                     formaction="{{ route('renewal-leads.delete') }}"
@@ -311,7 +313,7 @@
                     class="renewal-bulk-delete rounded-md bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
                     Delete Selected
                 </button>
-            {{-- @endif --}}
+            @endif
 
         </form>
 
@@ -328,7 +330,7 @@
 
                 <tr>
 
-                    @if($canAssign)
+                    @if($canAssign || $canDelete)
 
                         <th class="px-3 py-3">
 
@@ -367,7 +369,7 @@
 
                     <tr class="hover:bg-slate-50">
 
-                        @if($canAssign)
+                        @if($canAssign || $canDelete)
 
                             <td class="px-3 py-2">
 
@@ -377,7 +379,7 @@
                                     value="{{ $lead->id }}"
                                     form="renewal-bulk-form"
                                     class="renewal-checkbox"
-                                    data-deletable="{{ $canDelete && !$lead->is_renewed ? '1' : '0' }}"
+                                    data-deletable="{{ $lead->canBeDeletedBy(auth()->user()) ? '1' : '0' }}"
                                 >
 
                             </td>
@@ -514,7 +516,7 @@
                                     @endif
                                 @endif
 
-                                @if($canDelete && !$lead->is_renewed)
+                                @if($lead->canBeDeletedBy(auth()->user()))
                                     <form method="POST"
                                         action="{{ route('renewal-leads.delete') }}"
                                         onsubmit="return confirm('Delete this renewal lead from the active list? Its call history will be retained.');">
@@ -541,7 +543,7 @@
                     >
 
                         <td
-                            colspan="{{ $canAssign ? 9 : 8 }}"
+                            colspan="{{ ($canAssign || $canDelete) ? 9 : 8 }}"
                             class="p-3"
                         >
 
@@ -559,7 +561,7 @@
                     <tr>
 
                         <td
-                            colspan="{{ $canAssign ? 9 : 8 }}"
+                            colspan="{{ ($canAssign || $canDelete) ? 9 : 8 }}"
                             class="p-10 text-center text-slate-500"
                         >
 
