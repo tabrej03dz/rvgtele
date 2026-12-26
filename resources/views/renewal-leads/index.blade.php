@@ -1,13 +1,13 @@
 @extends('layouts.crm')
 
-@section('title', 'Renewal Leads')
+@section('title', $canAssign ? 'Renewal Leads' : 'My Assigned Renewal Leads')
 
 @section('content')
 
 <div class="space-y-3">
 
     <h1 class="text-xl font-bold text-slate-900">
-        Renewal Leads
+        {{ $canAssign ? 'Renewal Leads' : 'My Assigned Renewal Leads' }}
     </h1>
 
     @if(session('success'))
@@ -48,7 +48,8 @@
             @php
                 $status = (string) $status;
                 $isActive = $callStatusFilter === $status;
-                $tabQuery = request()->except(['page', 'call_status']);
+                $tabQuery = $filterQuery;
+                unset($tabQuery['call_status']);
                 if ($status !== '') {
                     $tabQuery['call_status'] = $status;
                 }

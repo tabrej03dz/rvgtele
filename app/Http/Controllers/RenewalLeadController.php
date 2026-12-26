@@ -34,23 +34,34 @@ class RenewalLeadController extends Controller
 
     public function index(Request $request): View|RedirectResponse
     {
-        $filters = $request->validate([
+        $this->authorizeRenewalAccess($request);
+        $canAssign = $this->canAssign($request);
+
+        $rules = [
             'q' => ['nullable', 'string', 'max:100'],
             'package' => ['nullable', 'in:expiring_soon'],
             'customer_status' => ['nullable', 'in:active,inactive'],
-            'assignment' => ['nullable', 'in:assigned,unassigned'],
-            'employee_id' => ['nullable', 'integer'],
             'call_status' => ['nullable', 'string', 'max:255'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:' . self::MAX_PER_PAGE],
             'page' => ['nullable', 'integer', 'min:1', 'max:2147483647'],
-        ]);
+        ];
+
+        // Only managers may select a different employee or the unassigned pool.
+        // For employees, ignore these query parameters altogether.
+        if ($canAssign) {
+            $rules['assignment'] = ['nullable', 'in:assigned,unassigned'];
+            $rules['employee_id'] = ['nullable', 'integer', 'min:1'];
+        }
+
+        $filters = $request->validate($rules);
+        $filterQuery = $filters;
+        unset($filterQuery['page']);
 
         $search = trim($filters['q'] ?? '');
         $packageFilter = $filters['package'] ?? '';
         $customerStatusFilter = $filters['customer_status'] ?? '';
         $callStatusFilter = $filters['call_status'] ?? '';
         $today = today();
-        $canAssign = $this->canAssign($request);
         $canDelete = $this->canDelete($request);
         $perPage = (int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE);
         $maxPerPage = self::MAX_PER_PAGE;
@@ -89,16 +100,18 @@ class RenewalLeadController extends Controller
             });
         }
 
-        if (($filters['assignment'] ?? '') === 'assigned') {
-            $query->whereNotNull('assigned_to');
-        }
+        if ($canAssign) {
+            if (($filters['assignment'] ?? '') === 'assigned') {
+                $query->whereNotNull('renewal_leads.assigned_to');
+            }
 
-        if (($filters['assignment'] ?? '') === 'unassigned') {
-            $query->whereNull('assigned_to');
-        }
+            if (($filters['assignment'] ?? '') === 'unassigned') {
+                $query->whereNull('renewal_leads.assigned_to');
+            }
 
-        if ($canAssign && !empty($filters['employee_id'])) {
-            $query->where('assigned_to', $filters['employee_id']);
+            if (!empty($filters['employee_id'])) {
+                $query->where('renewal_leads.assigned_to', $filters['employee_id']);
+            }
         }
 
         // Count all matching leads before applying the selected call-status tab.
@@ -160,7 +173,7 @@ class RenewalLeadController extends Controller
             ->orderBy('name')
             ->orderBy('id')
             ->paginate($perPage)
-            ->withQueryString();
+            ->appends($filterQuery);
 
         // Deletion/reset can empty the final page. Stay on a valid page and
         // retain the active filters and the previous action's flash message.
@@ -168,7 +181,7 @@ class RenewalLeadController extends Controller
             $request->session()->reflash();
 
             return redirect()->route('renewal-leads.index', array_merge(
-                $request->except('page'),
+                $filterQuery,
                 ['page' => $leads->lastPage()]
             ));
         }
@@ -187,7 +200,8 @@ class RenewalLeadController extends Controller
             'canAssign',
             'canDelete',
             'perPage',
-            'maxPerPage'
+            'maxPerPage',
+            'filterQuery'
         ));
     }
 
@@ -524,9 +538,25 @@ class RenewalLeadController extends Controller
         return RenewalLeadRecycling::employees($this->companyId($request));
     }
 
+    private function authorizeRenewalAccess(Request $request): void
+    {
+        $user = $request->user();
+
+        abort_unless($user && $user->is_active, 403, 'Your account is inactive.');
+    }
+
+    private function canViewAllRenewalLeads(Request $request): bool
+    {
+        $user = $request->user();
+
+        return $user
+            && (bool) $user->is_active
+            && $user->hasAnyRole(['super_admin', 'owner', 'admin']);
+    }
+
     private function canAssign(Request $request): bool
     {
-        return $request->user()->hasAnyRole(['super_admin', 'owner', 'admin']);
+        return $this->canViewAllRenewalLeads($request);
     }
 
     private function canDelete(Request $request): bool
@@ -538,12 +568,21 @@ class RenewalLeadController extends Controller
             && ($user->hasRole('super_admin') || $user->can('leads.delete'));
     }
 
+    /**
+     * Shared authorization scope for the list, tab counts, details, histories,
+     * recordings and all lead mutations. Never derive employee access from
+     * a submitted employee_id or from the lead ID in a URL.
+     */
     private function companyLeads(Request $request): Builder
     {
-        $query = RenewalLead::query()->where('company_id', $this->companyId($request));
+        $this->authorizeRenewalAccess($request);
 
-        if (!$this->canAssign($request)) {
-            $query->where('assigned_to', $request->user()->id);
+        $user = $request->user();
+        $query = RenewalLead::query()
+            ->where('renewal_leads.company_id', $this->companyId($request));
+
+        if (!$this->canViewAllRenewalLeads($request)) {
+            $query->where('renewal_leads.assigned_to', (int) $user->id);
         }
 
         return $query;
