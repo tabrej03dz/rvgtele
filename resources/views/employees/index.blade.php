@@ -215,11 +215,12 @@
         </div>
 
         <div class="overflow-x-auto">
-            <table class="w-full min-w-[1350px] text-sm">
+            <table class="w-full min-w-[1500px] text-sm">
                 <thead class="bg-slate-50">
                     <tr class="border-b border-slate-200 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
                         <th class="px-4 py-3">Employee</th>
                         <th class="px-4 py-3">Role</th>
+                        <th class="px-4 py-3">Lead Work Type</th>
                         <th class="px-4 py-3">Company</th>
                         <th class="px-4 py-3">Branch</th>
                         <th class="px-4 py-3">Team</th>
@@ -305,6 +306,28 @@
                                 @else
                                     <span class="text-slate-400">No role</span>
                                 @endif
+                            </td>
+
+                            {{-- Lead Work Type --}}
+                            <td class="px-4 py-3">
+                                @php
+                                    $leadWorkType = $employee->lead_work_type;
+                                    $leadWorkLabel = match ($leadWorkType) {
+                                        'normal' => 'Normal Leads',
+                                        'renewal' => 'Renewal Leads',
+                                        null, '' => 'Not Set',
+                                        default => \Illuminate\Support\Str::headline((string) $leadWorkType),
+                                    };
+                                    $leadWorkClass = match ($leadWorkType) {
+                                        'normal' => 'bg-blue-50 text-blue-700 ring-blue-200',
+                                        'renewal' => 'bg-violet-50 text-violet-700 ring-violet-200',
+                                        default => 'bg-slate-100 text-slate-600 ring-slate-200',
+                                    };
+                                @endphp
+
+                                <span class="inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset {{ $leadWorkClass }}">
+                                    {{ $leadWorkLabel }}
+                                </span>
                             </td>
 
                             {{-- Company --}}
@@ -450,7 +473,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="px-5 py-14 text-center">
+                            <td colspan="8" class="px-5 py-14 text-center">
                                 <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
                                     <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                         <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
