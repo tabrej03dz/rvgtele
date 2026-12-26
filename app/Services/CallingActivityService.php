@@ -303,10 +303,17 @@ class CallingActivityService
 
         $renewal = (bool) ($guard['renewal'] ?? false);
 
-        if ($renewal && !DB::table('users')
+        // The employee may have changed work type while this push was queued.
+        $employee = DB::table('users')
             ->where('users.id', $userId)
-            ->whereExists(self::renewalAssignments())
-            ->exists()) {
+            ->where('users.is_active', 1)
+            ->where('users.lead_work_type', $renewal ? 'renewal' : 'normal');
+
+        if ($renewal) {
+            $employee->whereExists(self::renewalAssignments());
+        }
+
+        if (!$employee->exists()) {
             return false;
         }
 

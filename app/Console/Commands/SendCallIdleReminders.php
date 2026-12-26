@@ -32,6 +32,7 @@ class SendCallIdleReminders extends Command
     ): int {
         $dryRun = (bool) $this->option('dry-run');
         $renewal = (bool) $this->option('renewal');
+        $leadWorkType = $renewal ? 'renewal' : 'normal';
         $stateTable = CallingActivityService::stateTable($renewal);
         $userId = $this->option('user');
 
@@ -81,7 +82,8 @@ class SendCallIdleReminders extends Command
         }
 
         $employees = User::query()
-            ->where(User::leadWorkFilter($renewal ? 'renewal' : 'normal'))
+            // Idle reminders must only check the employee's configured work type.
+            ->where('users.lead_work_type', $leadWorkType)
             ->where('is_active', 1)
             ->whereNotNull('company_id')
             ->where('hrms_id', '>', 0)
@@ -108,17 +110,19 @@ class SendCallIdleReminders extends Command
                 ->count();
 
             $this->line(sprintf(
-                '#%d | active: %s | company: %s | HRMS ID: %s | roles: %s | mobile devices: %d',
+                '#%d | active: %s | company: %s | HRMS ID: %s | roles: %s | mobile devices: %d | Lead Work Type: %s | checking: %s',
                 $target->id,
                 $target->is_active ? 'yes' : 'no',
                 $target->company_id ?? 'missing',
                 $target->hrms_id ?? 'missing',
                 $target->getRoleNames()->implode(', '),
                 $devices,
+                $target->lead_work_type ?? 'not configured',
+                $leadWorkType,
             ));
 
             if (!(clone $employees)->whereKey($target->id)->exists()) {
-                $this->warn('Employee is excluded by the active, company, HRMS ID or role filter.');
+                $this->warn('Employee is excluded by the Lead Work Type, active, company, HRMS ID or role filter, or (for renewal) has no assigned eligible renewal leads.');
 
                 return self::SUCCESS;
             }
