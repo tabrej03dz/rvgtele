@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Lead;
+use App\Models\LeadAssignment;
 use Illuminate\Http\Request;
 use App\Models\CallHistory;
 use App\Services\CallingActivityService;
@@ -370,9 +371,6 @@ class CallingCrmController extends Controller
                     if ($isOutgoingCall && $isUnassigned) {
 
                         $updateData['assigned_to'] = $userId;
-                        $updateData['assigned_by'] = $userId;
-                        $updateData['assigned_at'] = now();
-
                         $updateData['call_status'] = $status;
 
                     } elseif (
@@ -391,6 +389,20 @@ class CallingCrmController extends Controller
 
                     if (!empty($updateData)) {
                         $lockedLead->update($updateData);
+                    }
+
+                    // Simple leads store the assignment metadata in lead_assignments,
+                    // not in the leads table. Keep both writes in this transaction.
+                    if ($isOutgoingCall && $isUnassigned) {
+                        LeadAssignment::create([
+                            'company_id' => $companyId,
+                            'lead_id' => $lockedLead->id,
+                            'previous_user_id' => null,
+                            'new_user_id' => $userId,
+                            'assigned_by' => $userId,
+                            'reason' => 'Auto assigned from outgoing call.',
+                            'assigned_at' => now(),
+                        ]);
                     }
                 }
 
@@ -420,8 +432,22 @@ class CallingCrmController extends Controller
             //     $leadContact->refresh();
             // }
 
+            $assignment = null;
+
             if ($leadContact) {
                 $leadContact->refresh();
+
+                if ($leadContact->assigned_to !== null) {
+                    $latestAssignment = $leadContact->assignments()
+                        ->orderByDesc('assigned_at')
+                        ->orderByDesc('id')
+                        ->first();
+
+                    if ($latestAssignment &&
+                        (int) $latestAssignment->new_user_id === (int) $leadContact->assigned_to) {
+                        $assignment = $latestAssignment;
+                    }
+                }
             }
 
             return response()->json([
@@ -442,9 +468,9 @@ class CallingCrmController extends Controller
 
                     'assigned_to' => $leadContact?->assigned_to,
 
-                    'assigned_by' => $leadContact?->assigned_by,
+                    'assigned_by' => $assignment?->assigned_by,
 
-                    'assigned_at' => $leadContact?->assigned_at,
+                    'assigned_at' => $assignment?->getRawOriginal('assigned_at'),
 
                     'is_assigned_to_me' => $leadContact
                         ? (int) $leadContact->assigned_to === $userId
