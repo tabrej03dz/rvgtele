@@ -560,27 +560,91 @@ public function inbox(Request $request): JsonResponse
 
 
 
-    public function deleteOldNotifications(Request $request): RedirectResponse
+//     public function deleteOldNotifications(Request $request): RedirectResponse
+// {
+//     // Only Super Admin can delete old notifications.
+//     abort_unless(
+//         $request->user()?->hasRole('super_admin'),
+//         403
+//     );
+
+//     // Delete notifications older than 48 hours.
+//     $cutoff = now()->subHours(48);
+
+//     $deletedCount = 0;
+
+//     try {
+//         DB::table('employee_push_notifications')
+//             ->where('created_at', '<', $cutoff)
+//             ->where('is_call_history_reminder', false)
+//             ->select('id')
+//             ->chunkById(1000, function ($notifications) use (
+//                 &$deletedCount,
+//                 $cutoff
+//             ) {
+//                 $ids = $notifications->pluck('id')->all();
+
+//                 if (empty($ids)) {
+//                     return;
+//                 }
+
+//                 $deletedCount += DB::transaction(
+//                     function () use ($ids, $cutoff) {
+//                         return DB::table('employee_push_notifications')
+//                             ->whereIn('id', $ids)
+//                             ->where('created_at', '<', $cutoff)
+//                             ->where('is_call_history_reminder', false)
+//                             ->delete();
+//                     }
+//                 );
+//             });
+
+//         $message = $deletedCount > 0
+//             ? number_format($deletedCount)
+//                 . ' old employee notifications deleted successfully.'
+//             : 'No notifications older than 2 days were found.';
+
+//         return redirect()
+//             ->to(
+//                 route('employee-notifications.index')
+//                 . '#notification-history'
+//             )
+//             ->with('success', $message);
+
+//     } catch (\Throwable $exception) {
+
+//         report($exception);
+
+//         return redirect()
+//             ->to(
+//                 route('employee-notifications.index')
+//                 . '#notification-history'
+//             )
+//             ->with(
+//                 'error',
+//                 'Cleanup could not be completed. '
+//                 . number_format($deletedCount)
+//                 . ' notifications were deleted before the error. '
+//                 . 'Please check Laravel logs.'
+//             );
+//     }
+// }
+
+public function deleteOldNotifications(Request $request): RedirectResponse
 {
-    // Only Super Admin can delete old notifications.
+    // Only Super Admin can delete all notifications.
     abort_unless(
         $request->user()?->hasRole('super_admin'),
         403
     );
 
-    // Delete notifications older than 48 hours.
-    $cutoff = now()->subHours(48);
-
     $deletedCount = 0;
 
     try {
         DB::table('employee_push_notifications')
-            ->where('created_at', '<', $cutoff)
-            ->where('is_call_history_reminder', false)
             ->select('id')
             ->chunkById(1000, function ($notifications) use (
-                &$deletedCount,
-                $cutoff
+                &$deletedCount
             ) {
                 $ids = $notifications->pluck('id')->all();
 
@@ -589,11 +653,14 @@ public function inbox(Request $request): JsonResponse
                 }
 
                 $deletedCount += DB::transaction(
-                    function () use ($ids, $cutoff) {
+                    function () use ($ids) {
+
+                        DB::table('employee_push_recipients')
+                            ->whereIn('notification_id', $ids)
+                            ->delete();
+
                         return DB::table('employee_push_notifications')
                             ->whereIn('id', $ids)
-                            ->where('created_at', '<', $cutoff)
-                            ->where('is_call_history_reminder', false)
                             ->delete();
                     }
                 );
@@ -601,8 +668,8 @@ public function inbox(Request $request): JsonResponse
 
         $message = $deletedCount > 0
             ? number_format($deletedCount)
-                . ' old employee notifications deleted successfully.'
-            : 'No notifications older than 2 days were found.';
+                . ' employee notifications deleted successfully.'
+            : 'No employee notifications found.';
 
         return redirect()
             ->to(
@@ -612,7 +679,6 @@ public function inbox(Request $request): JsonResponse
             ->with('success', $message);
 
     } catch (\Throwable $exception) {
-
         report($exception);
 
         return redirect()
