@@ -183,10 +183,11 @@ class CallingCrmController extends Controller
         }
 
         if (!$isLeadStatusUpdate) {
-            if (empty($validated['mobile']) || empty($validated['client_call_id'])) {
+
+            if (empty($validated['mobile'])) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'mobile and client_call_id are required.',
+                    'message' => 'mobile is required.',
                 ], 422);
             }
 
