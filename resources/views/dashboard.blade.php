@@ -9,7 +9,7 @@
             <h1 class="text-2xl font-semibold text-slate-900">Dashboard</h1>
             <p class="mt-1 text-sm text-slate-500">{{ $reportDate }} · IST</p>
         </div>
-        <a href="{{ route('dashboard') }}"
+        <a href="{{ route('dashboard', [], false) }}"
            class="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
             Refresh stats
         </a>
@@ -22,36 +22,62 @@
     @endif
 
     <div id="dashboard-sections" aria-live="polite" class="text-sm text-slate-600">
-        Loading dashboard statistics…
+        @include('partials.dashboard-sections')
     </div>
 </div>
     <script>
         (() => {
             const target = document.getElementById('dashboard-sections');
-            const statsUrl = {{ \Illuminate\Support\Js::from(route('dashboard', ['stats_only' => 1])) }};
-            let panels = [];
-            const activityUrl = {{ \Illuminate\Support\Js::from(route('dashboard', ['activity_only' => 1])) }};
+            const panels = Array.from(target.querySelectorAll('[data-activity]'));
+            const statsPanels = Array.from(target.querySelectorAll('[data-dashboard-stats]'));
+
+            // Use the actual browser URL. This also works behind SSL proxies,
+            // without accidentally generating an HTTP AJAX URL on HTTPS pages.
+            function endpoint(flag) {
+                const url = new URL(window.location.href);
+                url.search = '';
+                url.hash = '';
+                url.searchParams.set(flag, '1');
+                return url.toString();
+            }
+
+            async function request(url, accept, timeoutMs, parse) {
+                const controller = new AbortController();
+                const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+                try {
+                    const response = await fetch(url, {
+                        cache: 'no-store',
+                        credentials: 'same-origin',
+                        headers: { Accept: accept },
+                        signal: controller.signal,
+                    });
+                    if (!response.ok || response.redirected) {
+                        throw new Error('Dashboard request failed.');
+                    }
+                    return await parse(response);
+                } finally {
+                    window.clearTimeout(timeout);
+                }
+            }
+
+            function markActivityError(panel) {
+                panel.querySelector('[data-activity-loading]').hidden = true;
+                panel.querySelector('[data-activity-stale]').hidden = false;
+            }
 
             async function refreshActivity() {
                 try {
-                    const response = await fetch(activityUrl, {
-                        cache: 'no-store',
-                        headers: { Accept: 'application/json' },
-                        signal: AbortSignal.timeout(10000),
-                    });
-
-                    if (!response.ok) {
-                        throw new Error('Dashboard activity refresh failed.');
-                    }
-
-                    const activity = await response.json();
+                    const activity = await request(
+                        endpoint('activity_only'), 'application/json', 30000,
+                        response => response.json()
+                    );
 
                     for (const panel of panels) {
                         const callers = activity[panel.dataset.activity];
                         const stale = panel.querySelector('[data-activity-stale]');
 
                         if (!Array.isArray(callers)) {
-                            stale.hidden = false;
+                            markActivityError(panel);
                             continue;
                         }
 
@@ -81,11 +107,12 @@
                         panel.querySelector('[data-activity-count]').textContent =
                             callers.filter(caller => caller.status === 'working').length;
                         panel.querySelector('[data-activity-empty]').hidden = callers.length > 0;
+                        panel.querySelector('[data-activity-loading]').hidden = true;
                         stale.hidden = true;
                     }
                 } catch {
                     for (const panel of panels) {
-                        panel.querySelector('[data-activity-stale]').hidden = false;
+                        markActivityError(panel);
                     }
                 } finally {
                     window.setTimeout(refreshActivity, 30000);
@@ -94,16 +121,34 @@
 
             async function loadStats() {
                 try {
-                    const response = await fetch(statsUrl, {cache: 'no-store', signal: AbortSignal.timeout(60000)});
-                    if (!response.ok || response.redirected) throw new Error('Stats failed');
-                    target.innerHTML = await response.text();
-                    panels = target.querySelectorAll('[data-activity]');
-                    if (panels.length) refreshActivity();
+                    const html = await request(
+                        endpoint('stats_only'), 'text/html', 60000,
+                        response => response.text()
+                    );
+                    const fragment = new DOMParser().parseFromString(html, 'text/html');
+                    const incoming = new Map(
+                        Array.from(fragment.querySelectorAll('[data-dashboard-stats]'))
+                            .map(panel => [panel.dataset.dashboardStats, panel])
+                    );
+
+                    // Replace just the metric cards, never the running idle panels.
+                    for (const panel of statsPanels) {
+                        const replacement = incoming.get(panel.dataset.dashboardStats);
+                        if (replacement) {
+                            panel.replaceChildren(...Array.from(replacement.childNodes));
+                        } else {
+                            panel.textContent = 'Statistics could not load. Please use Refresh stats to retry.';
+                        }
+                    }
                 } catch {
-                    target.textContent = 'Statistics could not load. Please use Refresh stats to retry.';
+                    for (const panel of statsPanels) {
+                        panel.textContent = 'Statistics could not load. Please use Refresh stats to retry.';
+                    }
                 }
             }
-            loadStats();
+
+            if (panels.length) refreshActivity();
+            if (statsPanels.length) loadStats();
         })();
     </script>
 @endsection
