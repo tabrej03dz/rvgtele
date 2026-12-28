@@ -158,6 +158,128 @@ class CallingActivityService
         return $query->max(DB::raw($time));
     }
 
+    /**
+     * The recording lane is not the employee's work lane. Search the actual
+     * CRM histories by user_id, regardless of lead assignment, phone number,
+     * direction or client_call_id. A status-only web edit is not a call.
+     *
+     * A newly inserted record also resets the CRM inactivity timer on its
+     * original created_at (for late sync or an inaccurate device clock).
+     * Never use updated_at alone: retrying or editing an old record must not
+     * keep an employee active. Future timestamps do not extend the timer.
+     */
+    public function latestRecordedCall(int $userId, CarbonImmutable $now): ?CarbonImmutable
+    {
+        $dayStart = $now->setTimezone('Asia/Kolkata')
+            ->startOfDay()
+            ->setTimezone($now->timezone);
+
+        $company = DB::table('users')->where('id', $userId)->select('company_id');
+
+        $normal = DB::table('call_histories as h')
+            ->where('h.user_id', $userId)
+            ->whereRaw("COALESCE(h.call_type, '') <> ?", ['manual_status']);
+
+        $renewal = DB::table('renewal_call_histories as h')
+            ->where('h.user_id', $userId)
+            ->whereIn('h.company_id', clone $company)
+            ->whereRaw("COALESCE(h.call_type, '') <> ?", ['manual_status']);
+
+        $logs = DB::table('call_logs as l')
+            ->leftJoin('call_dispositions as d', 'd.id', '=', 'l.call_disposition_id')
+            ->where('l.user_id', $userId)
+            ->whereIn('l.company_id', clone $company)
+            // A manually marked demo without evidence of a call is not activity.
+            ->whereRaw("NOT (
+                COALESCE(LOWER(TRIM(d.name)), '') = 'demo'
+                AND l.device_call_key IS NULL
+                AND COALESCE(l.duration_seconds, 0) = 0
+                AND COALESCE(l.started_at, '') = COALESCE(l.ended_at, '')
+            )");
+
+        $latest = null;
+        foreach ([
+            [$normal, 'h', 'h.call_at', 'h.call_duration', 'NULL'],
+            [$renewal, 'h', 'h.call_at', 'h.call_duration', 'NULL'],
+            [$logs, 'l', 'l.started_at', 'l.duration_seconds', 'l.ended_at'],
+        ] as [$query, $alias, $startedColumn, $durationColumn, $endedColumn]) {
+            // A completed long call can have started before the idle threshold.
+            // Include recently updated rows to recover its end from duration,
+            // but never treat updated_at itself as evidence of a new call.
+            $rows = $query
+                ->where(function ($q) use ($alias, $startedColumn, $endedColumn, $dayStart, $now) {
+                    $q->whereBetween($startedColumn, [$dayStart, $now])
+                        ->orWhereBetween("{$alias}.created_at", [$dayStart, $now])
+                        ->orWhereBetween("{$alias}.updated_at", [$dayStart, $now]);
+                    if ($endedColumn !== 'NULL') {
+                        $q->orWhereBetween($endedColumn, [$dayStart, $now]);
+                    }
+                })
+                ->selectRaw(
+                    "{$startedColumn} AS started_at, {$endedColumn} AS ended_at, "
+                    . "{$durationColumn} AS duration_seconds, "
+                    . "{$alias}.created_at, {$alias}.updated_at"
+                )
+                ->cursor();
+
+            foreach ($rows as $row) {
+                $at = $this->recordedActivityTime($row, $dayStart, $now);
+                if ($at !== null && ($latest === null || $at->greaterThan($latest))) {
+                    $latest = $at;
+                }
+            }
+        }
+
+        return $latest;
+    }
+
+    /**
+     * Compute a call's actual completion / first CRM save time, bounded to
+     * today and now. The save timestamp caps a computed end; retries must
+     * not move the timer just because updated_at changed.
+     */
+    private function recordedActivityTime(
+        object $row,
+        CarbonImmutable $dayStart,
+        CarbonImmutable $now
+    ): ?CarbonImmutable {
+        $parse = static fn ($value) => $value === null
+            ? null
+            : CarbonImmutable::parse($value, $now->timezone);
+
+        $created = $parse($row->created_at);
+        $saved = $parse($row->updated_at) ?? $created;
+        $started = $parse($row->started_at) ?? $created;
+        $ended = $parse($row->ended_at);
+
+        $candidates = [$created, $started];
+
+        if ($started !== null && $started->lessThanOrEqualTo($now)) {
+            $duration = max(0, min(86400, (int) $row->duration_seconds));
+            $completion = $ended ?? $started->addSeconds($duration);
+
+            // A call end cannot be later than the time its evidence was
+            // actually saved, nor later than now, even with a bad device clock.
+            if ($saved !== null && $completion->greaterThan($saved)) {
+                $completion = $saved;
+            }
+
+            if ($completion->lessThanOrEqualTo($now) && $completion->greaterThanOrEqualTo($started)) {
+                $candidates[] = $completion;
+            }
+        }
+
+        $latest = null;
+        foreach ($candidates as $candidate) {
+            if ($candidate !== null && $candidate->betweenIncluded($dayStart, $now)
+                && ($latest === null || $candidate->greaterThan($latest))) {
+                $latest = $candidate;
+            }
+        }
+
+        return $latest;
+    }
+
     public function snapshot(
         int $userId,
         object $state,
@@ -233,11 +355,10 @@ class CallingActivityService
         }
 
         $lastCall = $workStart;
-        $lastRecordedCall = null;
         $hasCall = false;
 
         foreach ([
-            $state->last_call_activity_at,
+            $state->last_call_activity_at ?? null,
             (clone $history)->max(DB::raw($historyTime)),
             $latestLogCall,
             $this->latestOtherModuleDialedCall($userId, $renewal, $now),
@@ -252,10 +373,6 @@ class CallingActivityService
                 continue;
             }
 
-            if ($lastRecordedCall === null || $at->greaterThan($lastRecordedCall)) {
-                $lastRecordedCall = $at;
-            }
-
             if ($at->greaterThanOrEqualTo($workStart)) {
                 $hasCall = true;
 
@@ -265,18 +382,13 @@ class CallingActivityService
             }
         }
 
-        // $historyDemos = (clone $history)
-        //     ->whereRaw("$historyTime >= ?", [$workStart])
-        //     ->where('h.call_status', 'demo_sent')
-        //     ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'h.lead_id')
-        //     ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
-        //     ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.mobile) AS mobile");
-
-        $historyDemos = (clone $history)
-            ->where('h.call_status', 'demo_sent')
-            ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'h.lead_id')
-            ->selectRaw("$historyTime AS activity_at, h.lead_id AS lead_id")
-            ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.mobile) AS mobile");
+        // Keep the existing outgoing-only signal for the early-demo rule.
+        // Calling inactivity, on the other hand, uses ALL recorded calls.
+        $outgoingCall = $lastCall;
+        $lastRecordedCall = $this->latestRecordedCall($userId, $now);
+        if ($lastRecordedCall !== null && $lastRecordedCall->greaterThan($lastCall)) {
+            $lastCall = $lastRecordedCall;
+        }
 
         $leadTable = $renewal ? 'renewal_leads' : 'leads';
         $leadKey = $renewal ? 'h.renewal_lead_id' : 'h.lead_id';
@@ -376,8 +488,8 @@ class CallingActivityService
             'call_seconds' => $this->callIdleSeconds($lastCall, $now),
             'demo_seconds' => $now->getTimestamp() - $lastDemo->getTimestamp(),
             'calling_without_demo' => $hasCall
-                && $lastCall->greaterThan($lastDemo)
-                && $now->getTimestamp() - $lastCall->getTimestamp() < 900,
+                && $outgoingCall->greaterThan($lastDemo)
+                && $now->getTimestamp() - $outgoingCall->getTimestamp() < 900,
             'demo_count' => count($recipients),
 
             'daily_demo_count' => count($dailyRecipients),
@@ -386,6 +498,12 @@ class CallingActivityService
 
     public function pushIsCurrent(int $userId, array $guard): bool
     {
+        if (!isset($guard['lane'], $guard['stage'], $guard['sent_at'], $guard['work_started_at'])
+            || !in_array($guard['lane'], ['call', 'demo', 'praise'], true)
+            || ($guard['lane'] !== 'praise' && !isset($guard['anchor']))) {
+            return false;
+        }
+
         if (!config('call_idle_reminders.enabled')) {
             return false;
         }
@@ -450,8 +568,21 @@ class CallingActivityService
             return false;
         }
 
-        if ($guard['stage'] === 'call_15' && $activity['call_seconds'] >= 1800) {
-            return false;
+        if ($guard['lane'] === 'call') {
+            $idle = $activity['call_seconds'];
+            // Never deliver a queued no-call warning if recent activity
+            // means its stage is no longer due (even if its old anchor matches).
+            if ($guard['stage'] === 'call_15') {
+                if ($idle < 900 || $idle >= 1800) {
+                    return false;
+                }
+            } elseif (!in_array($guard['stage'], ['call_30', 'call_repeat'], true) || $idle < 1800) {
+                return false;
+            }
+
+            // The activity anchor below must also match. Any newly saved call
+            // since generation invalidates the old reminder, rather than
+            // delivering an inaccurate duration after the queue catches up.
         }
 
         return $activity[$guard['lane']]->toDateTimeString() === $guard['anchor']

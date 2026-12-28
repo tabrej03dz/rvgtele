@@ -94,8 +94,7 @@ class CallingIdleToastController extends Controller
         }
 
         $dayStart = $now->setTimezone('Asia/Kolkata')->startOfDay()->setTimezone($now->timezone);
-        $historyTime = 'COALESCE(call_at, created_at)';
-        $candidates = [];
+        $candidates = [$activity->latestRecordedCall($userId, $now)];
         $workStarts = [];
 
         // Include both modules for users eligible for both, even when current
@@ -120,50 +119,6 @@ class CallingIdleToastController extends Controller
 
             if ($state?->last_call_activity_at) {
                 $candidates[] = $state->last_call_activity_at;
-            }
-
-            $history = DB::table($isRenewal ? 'renewal_call_histories' : 'call_histories')
-                ->where('user_id', $userId)
-                ->whereRaw("{$historyTime} BETWEEN ? AND ?", [$dayStart, $now])
-                ->whereRaw("COALESCE(call_type, '') <> ?", ['manual_status']);
-
-            if ($isRenewal) {
-                $history->where('company_id', $companyId)->where(function ($q) {
-                    $q->where('direction', 'outgoing')
-                        ->orWhere(fn ($legacy) => $legacy->whereNull('direction')
-                            ->whereIn('call_type', ['dialed', 'dial']));
-                });
-            } else {
-                $history->where(function ($q) {
-                    $q->where('direction', 'outgoing')
-                        ->orWhere(function ($legacy) {
-                            $legacy->whereNull('direction')
-                                ->where(fn ($types) => $types->whereNull('call_type')
-                                    ->orWhereIn('call_type', ['outgoing', 'dialed', 'dial']));
-                        });
-                });
-            }
-
-            $candidates[] = $history->max(DB::raw($historyTime));
-            $candidates[] = $activity->latestOtherModuleDialedCall($userId, $isRenewal, $now);
-
-            if (!$isRenewal) {
-                $logTime = 'COALESCE(l.ended_at, l.started_at, l.created_at)';
-                // Preserve the existing rule that a manual demo-only log
-                // without device call evidence is not an actual phone call.
-                $candidates[] = DB::table('call_logs as l')
-                    ->leftJoin('call_dispositions as d', 'd.id', '=', 'l.call_disposition_id')
-                    ->where('l.user_id', $userId)
-                    ->where('l.company_id', $companyId)
-                    ->where('l.direction', 'outgoing')
-                    ->whereRaw("{$logTime} BETWEEN ? AND ?", [$dayStart, $now])
-                    ->whereRaw("NOT (
-                        COALESCE(LOWER(TRIM(d.name)), '') = 'demo'
-                        AND l.device_call_key IS NULL
-                        AND COALESCE(l.duration_seconds, 0) = 0
-                        AND COALESCE(l.started_at, '') = COALESCE(l.ended_at, '')
-                    )")
-                    ->max(DB::raw($logTime));
             }
         }
 

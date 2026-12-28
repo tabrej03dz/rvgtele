@@ -52,6 +52,7 @@ class SendEmployeePush implements ShouldQueue
                 'n.image_path',
                 'n.video_path',
                 'n.is_admin_copy',
+                'n.created_by',
             ]);
 
         if (!$notification) {
@@ -89,10 +90,33 @@ class SendEmployeePush implements ShouldQueue
             return;
         }
 
-        if (!$isSuperAdmin) {
-            if (!$this->employeeCanReceive($attendance, $activity)) {
-                return;
-            }
+        // Old automatic employee jobs without a saved activity guard cannot
+        // be safely revalidated. Do not deliver a stale warning from a backlog.
+        // Manual notifications and admin copies keep their existing behavior.
+        if (!$isAdminCopy && $notification->created_by === null && $this->activityGuard === null) {
+            Log::info('Legacy automatic employee push skipped: missing activity guard.', [
+                'notification_id' => $this->notificationId,
+                'user_id' => $this->userId,
+            ]);
+
+            return;
+        }
+
+        if (!$isSuperAdmin && !$this->employeeCanReceive($attendance)) {
+            return;
+        }
+
+        // Check after HRMS, as close to FCM sending as possible. This also
+        // protects guarded jobs addressed to a user who has super-admin access.
+        if (!$isAdminCopy && $this->activityGuard !== null
+            && !$activity->pushIsCurrent($this->userId, $this->activityGuard)) {
+            Log::info('Employee push skipped because reminder is no longer current.', [
+                'notification_id' => $this->notificationId,
+                'user_id' => $this->userId,
+                'stage' => $this->activityGuard['stage'] ?? null,
+            ]);
+
+            return;
         }
 
         $result = $firebase->sendToToken(
@@ -133,7 +157,6 @@ class SendEmployeePush implements ShouldQueue
 
     private function employeeCanReceive(
         HrmsAttendanceService $attendance,
-        CallingActivityService $activity,
     ): bool {
         $hrmsId = User::query()
             ->whereKey($this->userId)
@@ -147,17 +170,6 @@ class SendEmployeePush implements ShouldQueue
                 'notification_id' => $this->notificationId,
                 'user_id' => $this->userId,
                 'reason' => $working === null ? 'hrms_unavailable' : 'not_working',
-            ]);
-
-            return false;
-        }
-
-        if ($this->activityGuard !== null
-            && !$activity->pushIsCurrent($this->userId, $this->activityGuard)) {
-            Log::info('Employee push skipped because reminder is no longer current.', [
-                'notification_id' => $this->notificationId,
-                'user_id' => $this->userId,
-                'stage' => $this->activityGuard['stage'],
             ]);
 
             return false;

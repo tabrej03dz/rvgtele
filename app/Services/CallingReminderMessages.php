@@ -110,10 +110,10 @@ class CallingReminderMessages
 
         $prefix = match (true) {
             str_starts_with($stage, 'call_') && $activity['recorded_call_seconds'] === null =>
-                "नमस्ते {$name}, आज आपकी कोई आउटगोइंग कॉल CRM में दर्ज नहीं हुई है।",
+                "नमस्ते {$name}, आज आपकी कोई कॉल CRM में दर्ज नहीं हुई है।",
             str_starts_with($stage, 'call_') =>
                 "नमस्ते {$name}, पिछले " . $this->duration($activity['recorded_call_seconds'])
-                . ' से आपकी कोई आउटगोइंग कॉल CRM में दर्ज नहीं हुई है।',
+                . ' से आपकी कोई कॉल CRM में दर्ज नहीं हुई है।',
             default =>
                 "नमस्ते {$name}, पिछले " . $this->duration($activity['demo_seconds'])
                 . ' से आपका कोई डेमो CRM में दर्ज नहीं हुआ है।',
