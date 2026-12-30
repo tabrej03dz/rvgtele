@@ -3104,63 +3104,67 @@ public function index(Request $request): View
     }
 
     public function markAsSale(
-    Request $request,
-    Lead $lead
-): JsonResponse|RedirectResponse {
-    $sale = DB::transaction(function () use ($request, $lead): array {
-        $lead = Lead::query()
-            ->whereKey($lead->getKey())
-            ->lockForUpdate()
-            ->firstOrFail();
+        Request $request,
+        Lead $lead
+    ): JsonResponse|RedirectResponse {
+        $sale = DB::transaction(function () use ($request, $lead): array {
+            $lead = Lead::query()
+                ->whereKey($lead->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        $this->guard($request, $lead);
+            $this->guard($request, $lead);
 
-        $companyId = (int) $lead->company_id;
+            $companyId = (int) $lead->company_id;
 
-        $saleStatus = LeadStatus::query()
-            ->where('is_converted', true)
-            ->where('is_active', true)
-            ->where(function (Builder $query) use ($companyId) {
-                $query->where('company_id', $companyId)
-                    ->orWhereNull('company_id');
-            })
-            ->orderByRaw(
-                'CASE WHEN company_id = ? THEN 0 ELSE 1 END',
-                [$companyId]
-            )
-            ->orderBy('sort_order')
-            ->orderBy('id')
-            ->first();
+            $saleStatus = LeadStatus::query()
+                ->where('is_converted', true)
+                ->where('is_active', true)
+                ->where(function (Builder $query) use ($companyId) {
+                    $query->where('company_id', $companyId)
+                        ->orWhereNull('company_id');
+                })
+                ->orderByRaw(
+                    'CASE WHEN company_id = ? THEN 0 ELSE 1 END',
+                    [$companyId]
+                )
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->first();
 
-        if (!$saleStatus) {
-            throw \Illuminate\Validation\ValidationException::withMessages([
-                'sale' => 'Enable a Converted lead status for this company first.',
+            if (!$saleStatus) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'sale' => 'Enable a Converted lead status for this company first.',
+                ]);
+            }
+
+            $lead->update([
+                'lead_status_id' => $saleStatus->id,
+                'call_status' => 'marked_as_sale',
+
+                'sale_marked_on' => $lead->status?->is_converted
+                    ? $lead->sale_marked_on
+                    : now('Asia/Kolkata')->toDateString(),
+            ]);
+
+            return [
+                'lead_id' => (int) $lead->id,
+                'lead_status_id' => (int) $saleStatus->id,
+                'lead_status' => $saleStatus->name,
+                'is_sale' => true,
+            ];
+        });
+
+        if ($request->routeIs('api.leads.sale') || $request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Lead marked as sale.',
+                'data' => $sale,
             ]);
         }
 
-        $lead->update([
-            'lead_status_id' => $saleStatus->id,
-            'call_status' => 'marked_as_sale',
-        ]);
-
-        return [
-            'lead_id' => (int) $lead->id,
-            'lead_status_id' => (int) $saleStatus->id,
-            'lead_status' => $saleStatus->name,
-            'is_sale' => true,
-        ];
-    });
-
-    if ($request->routeIs('api.leads.sale') || $request->expectsJson()) {
-        return response()->json([
-            'success' => true,
-            'message' => 'Lead marked as sale.',
-            'data' => $sale,
-        ]);
+        return back()->with('calling_crm_sale_success', 'Lead marked as sale.');
     }
-
-    return back()->with('calling_crm_sale_success', 'Lead marked as sale.');
-}
 
     public function unmarkAsSale(Request $request, Lead $lead): RedirectResponse
     {
@@ -3218,6 +3222,7 @@ public function index(Request $request): View
 
             $changes = [
                 'lead_status_id' => $normalStatus->id,
+                'sale_marked_on' => null,
             ];
 
             if ($lead->call_status === 'marked_as_sale') {

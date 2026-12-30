@@ -838,6 +838,7 @@ class SimpleLeadController extends Controller
                         if ($matchesCsv($lead) && $lead->update([
                             'lead_status_id' => $saleStatus->id,
                             'call_status' => 'marked_as_sale',
+                            'sale_marked_on' => now('Asia/Kolkata')->toDateString(),
                         ])) {
                             $count++;
                         }

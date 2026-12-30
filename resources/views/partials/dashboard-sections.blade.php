@@ -99,6 +99,15 @@
                         @endforeach
                         </dl>
 
+                        @if (isset($section['sales_trend']))
+
+                            @include('partials.sales-trend', [
+                                'section' => $section,
+                                'key' => $key,
+                            ])
+
+                        @endif
+
                         @if ($section['queue'])
                             <div class="space-y-2">
                                 <h3 class="text-sm font-semibold text-slate-900">Pending renewal categories</h3>

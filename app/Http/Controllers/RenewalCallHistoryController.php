@@ -1168,8 +1168,19 @@ class RenewalCallHistoryController extends Controller
 
             $lead = $query->lockForUpdate()->findOrFail($renewalLead);
 
+            // if ($lead->is_renewed !== $renewed) {
+            //     $lead->is_renewed = $renewed;
+            //     $lead->save();
+            // }
+
             if ($lead->is_renewed !== $renewed) {
+
                 $lead->is_renewed = $renewed;
+
+                $lead->renewal_marked_on = $renewed
+                    ? now('Asia/Kolkata')->toDateString()
+                    : null;
+
                 $lead->save();
             }
         }, 3);

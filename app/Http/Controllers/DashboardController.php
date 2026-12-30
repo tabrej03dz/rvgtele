@@ -195,6 +195,19 @@ class DashboardController extends Controller
             }
 
             $sections['normal']['metrics'] = array_filter($metrics, fn ($count) => $count !== null);
+
+
+            $sections['normal']['sales_trend'] = $this->salesTrend(
+
+                (clone $normalLeads)
+                    ->whereHas('status', function (Builder $status) {
+                        $status->where('is_converted', true);
+                    }),
+
+                'sale_marked_on',
+
+                $today
+            );
         }
 
         if ($canSeeRenewals) {
@@ -220,6 +233,15 @@ class DashboardController extends Controller
                     ->count(),
             ];
             $sections['renewal']['queue'] = $this->renewalCategories($pending, $today);
+            $sections['renewal']['sales_trend'] = $this->salesTrend(
+
+                (clone $renewalLeads)
+                    ->where('is_renewed', true),
+
+                'renewal_marked_on',
+
+                $today
+            );
         }
 
         return view('partials.dashboard-sections', [
@@ -229,6 +251,46 @@ class DashboardController extends Controller
             'renewalSetupRequired' => $renewalSetupRequired,
             'reportDate' => $today->format('d M Y'),
         ]);
+    }
+
+    private function salesTrend(
+        Builder $query,
+        string $column,
+        CarbonImmutable $today
+    ): array {
+
+        $from = $today->subDays(29);
+
+        $counts = $query
+            ->whereBetween($column, [
+                $from->toDateString(),
+                $today->toDateString(),
+            ])
+            ->toBase()
+            ->select($column)
+            ->selectRaw('COUNT(*) as total')
+            ->groupBy($column)
+            ->pluck('total', $column);
+
+        $labels = [];
+        $values = [];
+
+        for ($i = 0; $i < 30; $i++) {
+
+            $date = $from->addDays($i);
+
+            $labels[] = $date->format('d M');
+
+            $values[] = (int) (
+                $counts[$date->toDateString()] ?? 0
+            );
+        }
+
+        return [
+            'labels' => $labels,
+            'values' => $values,
+            'total' => array_sum($values),
+        ];
     }
 
     private function teamUsers(User $user): array
