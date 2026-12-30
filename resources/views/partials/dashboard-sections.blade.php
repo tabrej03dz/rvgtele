@@ -64,11 +64,39 @@
                     @else
                         <dl class="grid grid-cols-2 gap-2 sm:grid-cols-3">
                             @foreach ($section['metrics'] as $label => $count)
-                                <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                                    <dt class="text-xs font-medium text-slate-600 sm:text-sm">{{ $label }}</dt>
-                                    <dd class="mt-1 text-xl font-semibold tabular-nums text-slate-900">{{ number_format($count) }}</dd>
-                                </div>
-                            @endforeach
+
+                            @php
+                                $isSaleMetric = in_array($label, [
+                                    'Total Marked as Sale',
+                                    'Total Marked as Renew',
+                                ], true);
+                            @endphp
+
+                            <div @class([
+                                'rounded-xl border p-3',
+                                'border-emerald-300 bg-emerald-50' => $isSaleMetric,
+                                'border-slate-200 bg-slate-50' => !$isSaleMetric,
+                            ])>
+
+                                <dt @class([
+                                    'text-xs font-medium sm:text-sm',
+                                    'text-emerald-800' => $isSaleMetric,
+                                    'text-slate-600' => !$isSaleMetric,
+                                ])>
+                                    {{ $label }}
+                                </dt>
+
+                                <dd @class([
+                                    'mt-1 text-xl font-semibold tabular-nums',
+                                    'text-emerald-700' => $isSaleMetric,
+                                    'text-slate-900' => !$isSaleMetric,
+                                ])>
+                                    {{ number_format($count) }}
+                                </dd>
+
+                            </div>
+
+                        @endforeach
                         </dl>
 
                         @if ($section['queue'])

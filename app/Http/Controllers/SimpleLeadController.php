@@ -581,7 +581,7 @@ class SimpleLeadController extends Controller
         $count = DB::transaction(function () use (
             $validated,
             $companyId,
-            $request,
+            $user,
             $isAdmin
         ) {
 

@@ -177,8 +177,11 @@ class DashboardController extends Controller
                 'Pending leads' => (clone $normalLeads)->where('call_status', 'pending')->count(),
                 'Unassigned leads' => $companyAccess ? (clone $normalLeads)->whereNull('assigned_to')->count() : null,
                 'Hot leads' => (clone $normalLeads)->where('temperature', 'hot')->count(),
-                'Total sales' => (clone $normalLeads)->whereHas('status', fn (Builder $status) =>
-                    $status->where('is_converted', true))->count(),
+                'Total Marked as Sale' => (clone $normalLeads)
+                    ->whereHas('status', function (Builder $status) {
+                        $status->where('is_converted', true);
+                    })
+                    ->count(),
             ];
 
             if ($canSeeNormalCalls) {
@@ -204,7 +207,9 @@ class DashboardController extends Controller
                     ? ['Unassigned leads' => (clone $renewalLeads)->whereNull('assigned_to')->count()]
                     : []),
                 'Hot leads' => (clone $renewalLeads)->where('is_hot', true)->count(),
-                'Total renewed' => (clone $renewalLeads)->where('is_renewed', true)->count(),
+                'Total Marked as Renew' => (clone $renewalLeads)
+                    ->where('is_renewed', true)
+                    ->count(),
                 ...$this->todayCalls($renewalCalls, $start, $end, renewal: true),
                 'Due call reminders' => DB::table('renewal_call_reminders')
                     ->where('company_id', $renewalCompanyId)
