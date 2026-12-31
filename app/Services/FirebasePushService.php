@@ -147,7 +147,7 @@ class FirebasePushService
 
                             'payload' => [
                                 'aps' => [
-                                    'sound' => 'beep',
+                                    'sound' => 'ding',
                                     'badge' => 1,
 
                                     'content-available' => 1,
