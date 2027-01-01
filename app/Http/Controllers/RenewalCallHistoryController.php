@@ -1091,7 +1091,7 @@ class RenewalCallHistoryController extends Controller
         return User::query()
             ->where('users.company_id', $companyId)
             ->where('users.is_active', true)
-            ->where('users.lead_work_type', 'renewal')
+            ->whereIn('users.lead_work_type', ['renewal', 'both'])
             ->whereIn('users.id', $assignedEmployees)
             ->when($visibleUserIds !== null, fn (Builder $users) => $users
                 ->whereIn('users.id', $visibleUserIds))
@@ -1104,8 +1104,20 @@ class RenewalCallHistoryController extends Controller
             ->orderBy('users.name')
             ->orderBy('users.id')
             ->toBase()
-            ->get(['users.id', 'users.name', 'renewal_activity.last_call_at'])
-            ->map(function (object $employee) use ($now, $storageTimezone): array {
+            ->get(['users.id', 'users.name', 'users.lead_work_type', 'renewal_activity.last_call_at'])
+            ->map(function (object $employee) use ($now, $storageTimezone): ?array {
+                if ($employee->lead_work_type === 'both') {
+                    $latest = app(\App\Services\CallingActivityService::class)
+                        ->latestRecordedCall((int) $employee->id, $now);
+                    if ($latest !== null) {
+                        if ($latest->greaterThan($now->subMinutes(10))) {
+                            return null;
+                        }
+                        if ($employee->last_call_at === null || $latest->greaterThan(CarbonImmutable::parse($employee->last_call_at, $storageTimezone))) {
+                            $employee->last_call_at = $latest;
+                        }
+                    }
+                }
                 $duration = 'No call logged yet';
 
                 if ($employee->last_call_at !== null) {
@@ -1124,6 +1136,8 @@ class RenewalCallHistoryController extends Controller
                     'duration' => $duration,
                 ];
             })
+            ->filter()
+            ->values()
             ->all();
     }
 

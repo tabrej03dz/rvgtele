@@ -51,7 +51,7 @@ Route::view('/', 'welcome')->name('home');
 Route::get('mobile-apks/{mobileApk}/download', [MobileApkController::class, 'download'])
                 ->name('mobile-apks.download');
 
-Route::middleware(['auth'])->group(function () {
+Route::middleware(['auth', EnsureLeadWorkType::class])->group(function () {
 
 
     Route::middleware('role:super_admin')
@@ -465,20 +465,26 @@ Route::middleware(['auth', 'role:super_admin'])
         ->middleware(['auth', 'verified', 'company.active', 'throttle:30,1'])
         ->name('calling-idle-toast.status');
         
-Route::middleware(['auth', 'verified', 'company.active', 'activitylog'])->group(function () {
+Route::middleware([
+    'auth',
+    'verified',
+    'company.active',
+    'activitylog',
+    EnsureLeadWorkType::class
+])->group(function () {
     
     Route::get('/dashboard', [DashboardController::class, 'index'])
         ->middleware('permission:dashboard.view')
         ->name('dashboard');
 
-        Route::middleware('auth')->group(function () {
+        Route::middleware(['auth', EnsureLeadWorkType::class])->group(function () {
 
-    Route::get(
-        '/dashboard/employee/{employee}',
-        [DashboardController::class, 'showEmployee']
-    )->name('dashboard.employee');
+            Route::get(
+                '/dashboard/employee/{employee}',
+                [DashboardController::class, 'showEmployee']
+            )->name('dashboard.employee');
 
-});
+        });
 
 
     // Companies

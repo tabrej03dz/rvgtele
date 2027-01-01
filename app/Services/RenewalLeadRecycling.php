@@ -56,7 +56,7 @@ class RenewalLeadRecycling
             ->where('users.company_id', $companyId)
             ->where('users.is_active', true)
             ->where(function (Builder $users): void {
-                $users->where('users.lead_work_type', 'renewal')
+                $users->whereIn('users.lead_work_type', ['renewal', 'both'])
                     ->orWhere(function (Builder $legacy): void {
                         $legacy->whereNull('users.lead_work_type')
                             ->whereHas('roles', fn (Builder $roles) => $roles

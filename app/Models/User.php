@@ -2,7 +2,6 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
@@ -16,9 +15,6 @@ use Laravel\Fortify\PasskeyAuthenticatable;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Spatie\Permission\Traits\HasRoles;
 use Laravel\Sanctum\HasApiTokens;
-
-
-
 
 /**
  * @property int $id
@@ -46,16 +42,25 @@ use Laravel\Sanctum\HasApiTokens;
     'is_active',
     'password',
 ])]
-#[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token', 'profile_photo_path'])]
+#[Hidden([
+    'password',
+    'two_factor_secret',
+    'two_factor_recovery_codes',
+    'remember_token',
+    'profile_photo_path',
+])]
 class User extends Authenticatable implements PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable, HasRoles, HasApiTokens;
+    use HasFactory,
+        Notifiable,
+        PasskeyAuthenticatable,
+        TwoFactorAuthenticatable,
+        HasRoles,
+        HasApiTokens;
 
     /**
      * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
      */
     protected function casts(): array
     {
@@ -66,69 +71,111 @@ class User extends Authenticatable implements PasskeyUser
     }
 
     /**
-     * Get the user's initials
+     * Get the user's initials.
      */
     public function initials(): string
     {
         $initials = Str::initials($this->name, true);
 
         return Str::length($initials) > 1
-            ? Str::substr($initials, 0, 1) . Str::substr($initials, -1)
+            ? Str::substr($initials, 0, 1)
+                . Str::substr($initials, -1)
             : $initials;
     }
+
+    /**
+     * Company relationship.
+     */
     public function company()
     {
         return $this->belongsTo(Company::class);
     }
 
+    /**
+     * Check whether the employee can work on
+     * the requested lead type.
+     */
     public function canWorkOnLeads(string $type): bool
     {
         return $this->lead_work_type === null
+            || $this->lead_work_type === 'both'
             || $this->lead_work_type === $type
             || $this->hasRole('super_admin');
     }
 
-    public static function leadWorkFilter(string $type, ?int $currentAssignee = null): \Closure
-    {
-        return fn ($query) => $query->whereNull('lead_work_type')
-            ->orWhere('lead_work_type', $type)
+    /**
+     * Filter employees eligible for lead assignment.
+     *
+     * Normal: normal + both
+     * Renewal: renewal + both
+     *
+     * Preserve existing legacy users and assignee.
+     */
+    public static function leadWorkFilter(
+        string $type,
+        ?int $currentAssignee = null
+    ): \Closure {
+        return fn ($query) => $query
+            ->whereNull('lead_work_type')
+            ->orWhereIn('lead_work_type', [
+                $type,
+                'both',
+            ])
             ->when(
                 $currentAssignee !== null,
-                fn ($users) => $users->orWhere('id', $currentAssignee)
+                fn ($users) => $users
+                    ->orWhere('id', $currentAssignee)
             );
     }
 
+    /**
+     * Branch relationship.
+     */
     public function branch()
     {
         return $this->belongsTo(Branch::class);
     }
+
+    /**
+     * Team relationship.
+     */
     public function team()
     {
         return $this->belongsTo(Team::class);
     }
+
+    /**
+     * Assigned leads relationship.
+     */
     public function assignedLeads()
     {
-        return $this->hasMany(Lead::class, 'assigned_to');
+        return $this->hasMany(
+            Lead::class,
+            'assigned_to'
+        );
     }
 
-
+    /**
+     * Registered device tokens.
+     */
     public function deviceTokens()
-{
-    return $this->hasMany(DeviceToken::class);
-}
+    {
+        return $this->hasMany(DeviceToken::class);
+    }
 
+    /**
+     * Employee calling settings.
+     */
+    public function callingSetting()
+    {
+        return $this->hasOne(CallingSetting::class);
+    }
 
-
-
-public function callingSetting()
-{
-    return $this->hasOne(CallingSetting::class);
-}
-
-public function callLogs()
-{
-    return $this->hasMany(CallLog::class);
-}
-
-
+    /**
+     * Employee call logs.
+     */
+    public function callLogs()
+    {
+        return $this->hasMany(CallLog::class);
+    }
 }

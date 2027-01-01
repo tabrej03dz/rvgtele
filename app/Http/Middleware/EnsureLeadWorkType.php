@@ -22,7 +22,7 @@ class EnsureLeadWorkType
                 'api/leads',
                 'api/leads/*',
                 'api/get-more-leads',
-                'api/get-more-leads/states',
+                'api/get-more-leads/*',
                 'api/call-logs/*'
             ),
             $request->is('api/lead-contacts', 'api/lead-contacts/*')

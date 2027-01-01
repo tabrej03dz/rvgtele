@@ -256,6 +256,11 @@
                             @selected(old('lead_work_type', $employee->lead_work_type) === 'renewal')>
                             Renewal Leads
                         </option>
+
+                        <option value="both"
+                            @selected(old('lead_work_type', $employee->lead_work_type) === 'both')>
+                            Both (Normal + Renewal Leads)
+                        </option>
                     </select>
 
                     @error('lead_work_type')

@@ -315,12 +315,14 @@
                                     $leadWorkLabel = match ($leadWorkType) {
                                         'normal' => 'Normal Leads',
                                         'renewal' => 'Renewal Leads',
+                                        'both' => 'Both (Normal + Renewal)',
                                         null, '' => 'Not Set',
                                         default => \Illuminate\Support\Str::headline((string) $leadWorkType),
                                     };
                                     $leadWorkClass = match ($leadWorkType) {
                                         'normal' => 'bg-blue-50 text-blue-700 ring-blue-200',
                                         'renewal' => 'bg-violet-50 text-violet-700 ring-violet-200',
+                                        'both' => 'bg-emerald-50 text-emerald-700 ring-emerald-200',
                                         default => 'bg-slate-100 text-slate-600 ring-slate-200',
                                     };
                                 @endphp

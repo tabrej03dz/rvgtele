@@ -35,7 +35,10 @@ Route::post(
     ->name('api.integrations.postimage.renewal-leads.sync');
 
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware([
+    'auth:sanctum',
+    EnsureLeadWorkType::class
+])->group(function () {
 
 
     Route::prefix('renewal-call-history')

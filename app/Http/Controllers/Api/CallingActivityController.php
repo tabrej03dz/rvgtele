@@ -50,7 +50,8 @@ class CallingActivityController extends Controller
             'Your account is not assigned to this lead type.'
         );
 
-        $renewal = $type === 'renewal';
+        // Both workers share a single activity timer, irrespective of the open module.
+        $renewal = $type === 'renewal' && $configuredType !== 'both';
         $stateTable = CallingActivityService::stateTable($renewal);
 
         DB::transaction(function () use ($request, $at, $renewal, $stateTable): void {

@@ -1550,7 +1550,7 @@ class CallingCrmController extends Controller
 
         $inactiveUsers = User::query()
             ->where('users.is_active', 1)
-            ->where('users.lead_work_type', 'normal')
+            ->whereIn('users.lead_work_type', ['normal', 'both'])
             ->whereIn('id', $assignedUserIds)
             ->whereNotIn('id', $recentCallerIds)
             ->when(
@@ -1567,7 +1567,7 @@ class CallingCrmController extends Controller
 
             ->orderBy('name')
             ->orderBy('id')
-            ->get(['id', 'name']);
+            ->get(['id', 'name', 'lead_work_type']);
 
         if ($inactiveUsers->isEmpty()) {
 
@@ -1605,11 +1605,24 @@ class CallingCrmController extends Controller
                     $lastCalls,
                     $now,
                     $storageTimezone
-                ): array {
+                ): ?array {
 
                     $lastCallAt = $lastCalls->get(
                         $user->id
                     );
+
+                    if ($user->lead_work_type === 'both') {
+                        $latest = app(\App\Services\CallingActivityService::class)
+                            ->latestRecordedCall((int) $user->id, $now);
+                        if ($latest !== null) {
+                            if ($latest->greaterThan($now->subMinutes(10))) {
+                                return null;
+                            }
+                            if ($lastCallAt === null || $latest->greaterThan(CarbonImmutable::parse($lastCallAt, $storageTimezone))) {
+                                $lastCallAt = $latest;
+                            }
+                        }
+                    }
 
                     $duration = 'No call logged yet';
 
@@ -1652,6 +1665,7 @@ class CallingCrmController extends Controller
                     ];
                 }
             )
+            ->filter()
             ->values()
             ->all();
     }

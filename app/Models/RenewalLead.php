@@ -68,7 +68,7 @@ class RenewalLead extends Model
         }
 
         // Employees may delete only their own assigned renewal leads.
-        return $user->lead_work_type === 'renewal';
+        return in_array($user->lead_work_type, ['renewal', 'both'], true);
     }
 
     public function canBeDeletedBy(User $user): bool

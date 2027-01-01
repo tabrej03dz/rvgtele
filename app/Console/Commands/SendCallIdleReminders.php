@@ -82,8 +82,8 @@ class SendCallIdleReminders extends Command
         }
 
         $employees = User::query()
-            // Idle reminders must only check the employee's configured work type.
-            ->where('users.lead_work_type', $leadWorkType)
+            // Both workers use one combined reminder state (normal schedule).
+            ->whereIn('users.lead_work_type', $renewal ? ['renewal'] : ['normal', 'both'])
             ->where('is_active', 1)
             ->whereNotNull('company_id')
             ->where('hrms_id', '>', 0)

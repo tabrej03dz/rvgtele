@@ -81,7 +81,7 @@ class CallingActivityService
             ->where('company_id', '>', 0)
             ->first(['lead_work_type']);
 
-        if (!$user || !in_array($user->lead_work_type, ['normal', 'renewal'], true)) {
+        if (!$user || !in_array($user->lead_work_type, ['normal', 'renewal', 'both'], true)) {
             return;
         }
 
@@ -297,6 +297,22 @@ class CallingActivityService
         $historyTime = 'COALESCE(h.call_at, h.created_at)';
         $logTime = 'COALESCE(l.ended_at, l.started_at, l.created_at)';
 
+        // Both workers are monitored once by the normal schedule, using both histories.
+        $both = !$renewal && DB::table('users')->where('id', $userId)
+            ->where('lead_work_type', 'both')->exists();
+
+        $otherHistory = null;
+        if ($both) {
+            $otherHistory = DB::table('renewal_call_histories as h')
+                ->where('h.user_id', $userId)
+                ->whereIn('h.company_id', DB::table('users')->where('id', $userId)->select('company_id'))
+                ->whereRaw("$historyTime BETWEEN ? AND ?", $bounds)
+                ->where(fn ($query) => $query->where('h.direction', 'outgoing')
+                    ->orWhere(fn ($legacy) => $legacy->whereNull('h.direction')
+                        ->whereIn('h.call_type', ['dialed', 'dial'])))
+                ->whereRaw("COALESCE(h.call_type, '') <> ?", ['manual_status']);
+        }
+
         $historyTable = $renewal ? 'renewal_call_histories' : 'call_histories';
 
         $history = DB::table($historyTable . ' as h')
@@ -351,7 +367,8 @@ class CallingActivityService
                 ->whereRaw($demoDisposition)
                 ->leftJoin('leads as demo_lead', 'demo_lead.id', '=', 'l.lead_id')
                 ->selectRaw("$logTime AS activity_at, l.lead_id AS lead_id")
-                ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile");
+                ->selectRaw("COALESCE(NULLIF(l.mobile, ''), demo_lead.mobile) AS mobile")
+                ->selectRaw("'normal' AS lead_type");
         }
 
         $lastCall = $workStart;
@@ -360,6 +377,7 @@ class CallingActivityService
         foreach ([
             $state->last_call_activity_at ?? null,
             (clone $history)->max(DB::raw($historyTime)),
+            $otherHistory === null ? null : (clone $otherHistory)->max(DB::raw($historyTime)),
             $latestLogCall,
             $this->latestOtherModuleDialedCall($userId, $renewal, $now),
         ] as $time) {
@@ -398,10 +416,21 @@ class CallingActivityService
             ->where('h.call_status', 'demo_sent')
             ->leftJoin($leadTable . ' as demo_lead', 'demo_lead.id', '=', $leadKey)
             ->selectRaw("$historyTime AS activity_at, $leadKey AS lead_id")
-            ->selectRaw("COALESCE(NULLIF(h.mobile, ''), $leadMobile) AS mobile");
+            ->selectRaw("COALESCE(NULLIF(h.mobile, ''), $leadMobile) AS mobile")
+            ->selectRaw("'".($renewal ? 'renewal' : 'normal')."' AS lead_type");
 
         if ($logDemos !== null) {
             $historyDemos->unionAll($logDemos);
+        }
+
+        if ($otherHistory !== null) {
+            $renewalDemos = (clone $otherHistory)
+                ->where('h.call_status', 'demo_sent')
+                ->leftJoin('renewal_leads as demo_lead', 'demo_lead.id', '=', 'h.renewal_lead_id')
+                ->selectRaw("$historyTime AS activity_at, h.renewal_lead_id AS lead_id")
+                ->selectRaw("COALESCE(NULLIF(h.mobile, ''), demo_lead.phone) AS mobile")
+                ->selectRaw("'renewal' AS lead_type");
+            $historyDemos->unionAll($renewalDemos);
         }
 
         $demos = DB::query()->fromSub($historyDemos, 'demos');
@@ -451,7 +480,7 @@ class CallingActivityService
 
             } elseif ($demo->lead_id !== null) {
 
-                $key = 'lead:' . $demo->lead_id;
+                $key = 'lead:' . $demo->lead_type . ':' . $demo->lead_id;
 
             } else {
 
@@ -525,7 +554,7 @@ class CallingActivityService
         $employee = DB::table('users')
             ->where('users.id', $userId)
             ->where('users.is_active', 1)
-            ->where('users.lead_work_type', $renewal ? 'renewal' : 'normal');
+            ->whereIn('users.lead_work_type', $renewal ? ['renewal'] : ['normal', 'both']);
 
         if ($renewal) {
             $employee->whereExists(self::renewalAssignments());
