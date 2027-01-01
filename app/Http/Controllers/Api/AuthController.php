@@ -25,10 +25,7 @@ class AuthController extends Controller
             ]);
         }
 
-        // Optional:
-        // Agar ek user ka sirf ek active token rakhna hai
-        $user->tokens()->delete();
-
+        // Create a new token without deleting previous device tokens.
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
@@ -55,6 +52,7 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
+        // Logout only the current device.
         $request->user()->currentAccessToken()?->delete();
 
         return response()->json([
