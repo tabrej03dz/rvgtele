@@ -406,6 +406,10 @@
 @php
 
     $tableLabel = function (string $table): string {
+        if ($table === 'renewal_leads') {
+            return 'Renewal Leads';
+        }
+
         return \Illuminate\Support\Str::headline(
             \Illuminate\Support\Str::singular($table)
         );
@@ -424,6 +428,7 @@
         if (in_array($column, [
             'created_at',
             'updated_at',
+            'frozen_at',
             'deleted_at'
         ], true)) {
 
@@ -558,6 +563,14 @@
 
         <section class="recycle-card">
 
+            @if($selectedTable === 'renewal_leads')
+                <div class="recycle-muted" style="padding: 12px 16px;">
+                    Restore returns non-frozen leads to Pending (unassigned); frozen leads stay frozen.
+                    Permanent delete removes the lead, packages and reminders, retains unlinked call history,
+                    and prevents Postimage from importing that customer again.
+                </div>
+            @endif
+
 
             {{-- ================================================= --}}
             {{-- TOOLBAR --}}
@@ -590,7 +603,7 @@
                         name="per_page"
                     >
 
-                        @foreach([25, 50, 100, 250, 500, 1000, 2000] as $size)
+                        @foreach($selectedTable === 'renewal_leads' ? [25, 50, 100, 250, 500] : [25, 50, 100, 250, 500, 1000, 2000] as $size)
 
                             <option
                                 value="{{ $size }}"
@@ -783,7 +796,7 @@
                                                 'table' => $selectedTable,
                                                 'id' => $record->id
                                             ]) }}"
-                                            onsubmit="return confirm('WARNING: Ye record database se permanently delete ho jayega. Is action ko undo nahi kiya ja sakta. Continue?');"
+                                            onsubmit="return confirm('{{ $selectedTable === 'renewal_leads' ? 'WARNING: Renewal lead, packages and reminders permanently delete honge. Call history retained rahegi. Postimage se dobara import nahi hoga. Continue?' : 'WARNING: Ye record database se permanently delete ho jayega. Is action ko undo nahi kiya ja sakta. Continue?' }}');"
                                         >
 
                                             @csrf
@@ -914,6 +927,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const canBulkRestore = @json($canBulkRestore);
     const canBulkForceDelete = @json($canBulkForceDelete);
+    const isRenewal = @json($selectedTable === 'renewal_leads');
 
     /*
     |--------------------------------------------------------------------------
@@ -1107,7 +1121,9 @@ document.addEventListener('DOMContentLoaded', function () {
         } else {
 
             message =
-                `WARNING: ${ids.length} selected record(s) database se permanently delete honge. Ye action undo nahi hoga. Continue?`;
+                isRenewal
+                    ? `WARNING: ${ids.length} renewal lead(s), packages and reminders permanently delete honge. Call history retained rahegi. Postimage se dobara import nahi hoga. Continue?`
+                    : `WARNING: ${ids.length} selected record(s) database se permanently delete honge. Ye action undo nahi hoga. Continue?`;
         }
 
 

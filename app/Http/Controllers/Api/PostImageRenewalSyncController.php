@@ -45,6 +45,12 @@ class PostImageRenewalSyncController extends Controller
                 'postimage_user_id' => (int) $data['postimage_user_id'],
             ];
 
+            // Fast path: an identity permanently removed by a CRM admin
+            // must never be recreated by a later source snapshot.
+            if (DB::table('renewal_lead_permanent_deletions')->where($identity)->exists()) {
+                return ['renewal_lead_id' => null, 'result' => 'permanently_deleted'];
+            }
+
             DB::table('renewal_leads')->upsert(
                 [$identity + ['created_at' => $now, 'updated_at' => $now]],
                 ['company_id', 'postimage_user_id'],
@@ -54,6 +60,20 @@ class PostImageRenewalSyncController extends Controller
             $lead = RenewalLead::where($identity)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            // Recheck under the lead lock. If a concurrent permanent deletion
+            // completed between the first check and the upsert, the inserted
+            // placeholder must be removed before the transaction commits.
+            $permanentDeletion = DB::table('renewal_lead_permanent_deletions')
+                ->where($identity)
+                ->lockForUpdate()
+                ->first();
+
+            if ($permanentDeletion !== null) {
+                $lead->delete();
+
+                return ['renewal_lead_id' => null, 'result' => 'permanently_deleted'];
+            }
 
             if ((int) $data['revision'] <= $lead->source_revision) {
                 return [
@@ -65,7 +85,8 @@ class PostImageRenewalSyncController extends Controller
             $lead->source_revision = (int) $data['revision'];
 
             if ($data['archived']) {
-                $lead->source_archived_at ??= $now;
+                $lead->upstream_archived_at ??= $now;
+                $lead->source_archived_at = $lead->local_deleted_at ?? $lead->upstream_archived_at;
                 $lead->save();
 
                 return [
@@ -77,6 +98,7 @@ class PostImageRenewalSyncController extends Controller
             $lead->fill($data['customer']);
             // A manual CRM deletion must survive future upstream snapshots.
             // The local marker is not part of the upstream customer payload.
+            $lead->upstream_archived_at = null;
             $lead->source_archived_at = $lead->local_deleted_at;
             $lead->save();
 

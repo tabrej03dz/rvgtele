@@ -173,20 +173,15 @@ class RecycleBinController extends Controller
         |--------------------------------------------------------------------------
         */
 
+        if ($selectedTable === 'renewal_leads' && $perPage > 500) {
+            $perPage = 500;
+        }
+
         $tableStats = [];
 
         foreach ($tables as $table) {
 
-            $query = DB::table($table)
-                ->whereNotNull(
-                    'deleted_at'
-                );
-
-            $this->applyCompanyScope(
-                $request,
-                $table,
-                $query
-            );
+            $query = $this->deletedRecordQuery($request, $table);
 
             $tableStats[$table] =
                 (int) $query->count();
@@ -232,13 +227,11 @@ class RecycleBinController extends Controller
                 );
 
 
-            $query =
-                DB::table(
-                    $selectedTable
-                )
-                ->whereNotNull(
-                    'deleted_at'
-                );
+            $query = $this->deletedRecordQuery($request, $selectedTable);
+
+            if ($selectedTable === 'renewal_leads') {
+                $query->select('renewal_leads.*', 'local_deleted_at as deleted_at');
+            }
 
 
             /*
@@ -247,11 +240,7 @@ class RecycleBinController extends Controller
             |--------------------------------------------------------------------------
             */
 
-            $this->applyCompanyScope(
-                $request,
-                $selectedTable,
-                $query
-            );
+            // Company scope is already applied by deletedRecordQuery().
 
 
             /*
@@ -306,9 +295,7 @@ class RecycleBinController extends Controller
             */
 
             $query
-                ->orderByDesc(
-                    'deleted_at'
-                );
+                ->orderByDesc($this->deletedColumn($selectedTable));
 
 
             if (
@@ -403,6 +390,10 @@ class RecycleBinController extends Controller
             $request,
             $table
         );
+
+        if ($table === 'renewal_leads') {
+            return $this->renewalRecycleAction($request, [$id], 'restore', false);
+        }
 
 
         /*
@@ -517,6 +508,10 @@ class RecycleBinController extends Controller
             $request,
             $table
         );
+
+        if ($table === 'renewal_leads') {
+            return $this->renewalRecycleAction($request, [$id], 'force_delete', false);
+        }
 
 
         /*
@@ -659,6 +654,16 @@ class RecycleBinController extends Controller
             $request,
             $table
         );
+
+        if ($table === 'renewal_leads') {
+            $request->validate(['ids' => ['required', 'array', 'max:500'], 'ids.*' => ['required', 'integer', 'min:1']]);
+            return $this->renewalRecycleAction(
+                $request,
+                $validated['ids'],
+                $validated['action'],
+                true
+            );
+        }
 
 
         /*
@@ -836,6 +841,131 @@ class RecycleBinController extends Controller
     }
 
 
+    private function deletedColumn(string $table): string
+    {
+        return $table === 'renewal_leads' ? 'local_deleted_at' : 'deleted_at';
+    }
+
+    private function renewalCompanyId(Request $request): int
+    {
+        return $this->isSuperAdmin($request)
+            ? (int) config('postimage_renewals.company_id')
+            : (int) $request->user()->company_id;
+    }
+
+    /**
+     * Recycle Bin operations for locally deleted Renewal CRM leads.
+     * Source-only archived leads are never eligible for these actions.
+     */
+    private function renewalRecycleAction(
+        Request $request,
+        array $ids,
+        string $action,
+        bool $bulk
+    ): RedirectResponse {
+        abort_unless(in_array($action, ['restore', 'force_delete'], true), 422);
+
+        $permission = $action === 'restore'
+            ? ($bulk ? 'recycle-bin.bulk-restore' : 'recycle-bin.restore')
+            : ($bulk ? 'recycle-bin.bulk-force-delete' : 'recycle-bin.force-delete');
+
+        abort_unless(
+            $request->user()->is_active && $request->user()->can('recycle-bin.view')
+                && $request->user()->can($permission),
+            403
+        );
+
+        // Fail safely until the deployment migration has been applied.
+        abort_unless(
+            Schema::hasTable('renewal_lead_permanent_deletions')
+                && Schema::hasColumn('renewal_leads', 'upstream_archived_at'),
+            503,
+            'Run php artisan migrate --force before restoring or permanently deleting renewal leads.'
+        );
+
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+
+        try {
+            $count = DB::transaction(function () use ($request, $ids, $action): int {
+                $query = $this->deletedRecordQuery($request, 'renewal_leads');
+                $leads = $query->whereIn('id', $ids)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
+
+                $now = now();
+
+                foreach ($leads as $lead) {
+                    if ($action === 'restore') {
+                        // Non-frozen leads return to Pending and unassigned.
+                        // Frozen leads stay frozen until explicitly unfrozen.
+                        DB::table('renewal_leads')
+                            ->where('id', $lead->id)
+                            ->whereNotNull('local_deleted_at')
+                            ->update([
+                                'local_deleted_at' => null,
+                                'source_archived_at' => $lead->upstream_archived_at,
+                                'call_status' => $lead->is_renewed
+                                    ? $lead->call_status
+                                    : ($lead->frozen_at === null ? 'pending' : 'frozen'),
+                                'assigned_to' => null,
+                                'assigned_by' => null,
+                                'assigned_at' => null,
+                                'release_at' => null,
+                                'demo_activity_at' => null,
+                                'updated_at' => $now,
+                            ]);
+
+                        continue;
+                    }
+
+                    // Write a minimal identity marker in the same transaction.
+                    // Future Postimage snapshots must not recreate this lead.
+                    DB::table('renewal_lead_permanent_deletions')->upsert([
+                        [
+                            'company_id' => $lead->company_id,
+                            'postimage_user_id' => $lead->postimage_user_id,
+                            'permanently_deleted_at' => $now,
+                        ],
+                    ], ['company_id', 'postimage_user_id'], ['permanently_deleted_at']);
+
+                    // Keep call records and recordings; the existing FK is nullable.
+                    DB::table('renewal_call_histories')
+                        ->where('renewal_lead_id', $lead->id)
+                        ->update(['renewal_lead_id' => null]);
+
+                    // Packages, reminders and refusal rows use cascade-on-delete.
+                    DB::table('renewal_leads')
+                        ->where('id', $lead->id)
+                        ->whereNotNull('local_deleted_at')
+                        ->delete();
+                }
+
+                return $leads->count();
+            }, 3);
+        } catch (Throwable $e) {
+            report($e);
+
+            return back()->with('error', 'Renewal recycle action failed. No changes were committed.');
+        }
+
+        if ($count === 0) {
+            return back()->with('error', 'No eligible deleted renewal leads were found.');
+        }
+
+        $message = $action === 'restore'
+            ? "{$count} renewal lead(s) restored. Frozen leads remain frozen."
+            : "{$count} renewal lead(s) permanently deleted. Call history retained.";
+
+        $skipped = count($ids) - $count;
+        if ($skipped > 0) {
+            $message .= " {$skipped} selection(s) skipped.";
+        }
+
+        return back()->with('success', $message);
+    }
+
+
     /*
     |--------------------------------------------------------------------------
     | Find All Soft Delete Tables
@@ -951,6 +1081,18 @@ class RecycleBinController extends Controller
         }
 
 
+        $tables = array_values(array_diff($tables, ['renewal_leads']));
+
+        if (
+            $request->user()->is_active
+            && $request->user()->can('recycle-bin.view')
+            && $this->renewalCompanyId($request) > 0
+            && Schema::hasTable('renewal_leads')
+            && Schema::hasColumn('renewal_leads', 'local_deleted_at')
+        ) {
+            $tables[] = 'renewal_leads';
+        }
+
         return $tables;
     }
 
@@ -966,11 +1108,8 @@ class RecycleBinController extends Controller
         string $table
     ) {
 
-        $query =
-            DB::table($table)
-                ->whereNotNull(
-                    'deleted_at'
-                );
+        $query = DB::table($table)
+            ->whereNotNull($this->deletedColumn($table));
 
 
         $this->applyCompanyScope(
@@ -995,6 +1134,13 @@ class RecycleBinController extends Controller
         string $table,
         $query
     ): void {
+
+        if ($table === 'renewal_leads') {
+            $companyId = $this->renewalCompanyId($request);
+            abort_if($companyId < 1, 403, 'Renewal company is not configured.');
+            $query->where('renewal_leads.company_id', $companyId);
+            return;
+        }
 
         /*
         |--------------------------------------------------------------------------
@@ -1066,6 +1212,10 @@ class RecycleBinController extends Controller
         string $table
     ): array {
 
+        if ($table === 'renewal_leads') {
+            return ['name', 'business_name', 'phone', 'phone1', 'change_number', 'email', 'city'];
+        }
+
         return array_values(
             array_filter(
                 $this->searchableColumns,
@@ -1089,6 +1239,10 @@ class RecycleBinController extends Controller
     private function availableDisplayColumns(
         string $table
     ): array {
+
+        if ($table === 'renewal_leads') {
+            return ['id', 'name', 'business_name', 'phone', 'phone1', 'city', 'call_status', 'frozen_at', 'deleted_at'];
+        }
 
         $columns =
             array_values(
@@ -1212,7 +1366,7 @@ class RecycleBinController extends Controller
         abort_unless(
             Schema::hasColumn(
                 $table,
-                'deleted_at'
+                $this->deletedColumn($table)
             )
             &&
             Schema::hasColumn(
