@@ -61,6 +61,7 @@ Route::middleware(['auth', EnsureLeadWorkType::class])->group(function () {
         ->group(function () {
             Route::get('/', 'index')->name('index');
             Route::post('/unfreeze', 'unfreeze')->name('unfreeze');
+            Route::post('/delete', 'deleteSelected')->name('delete');
         });
 
     /*

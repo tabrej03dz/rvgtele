@@ -64,10 +64,17 @@
             <p id="frozen-selection-count" aria-live="polite" class="text-sm text-slate-600">
                 0 selected
             </p>
-            <button id="frozen-unfreeze-button" type="submit" @disabled($leads->isEmpty())
-                    class="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
-                Unfreeze Selected
-            </button>
+            <div class="flex flex-wrap items-center justify-end gap-2">
+                <button id="frozen-unfreeze-button" type="submit" @disabled($leads->isEmpty())
+                        class="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                    Unfreeze Selected
+                </button>
+                <button id="frozen-delete-button" type="submit"
+                        formaction="{{ route('frozen-renewal-leads.delete') }}" disabled
+                        class="rounded-md bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                    Delete Selected
+                </button>
+            </div>
         </div>
 
         <div class="overflow-x-auto">
@@ -82,6 +89,7 @@
                         <th scope="col" class="px-4 py-3">Business</th>
                         <th scope="col" class="px-4 py-3">Mobile</th>
                         <th scope="col" class="px-4 py-3">Frozen On (IST)</th>
+                        <th scope="col" class="px-4 py-3">Action</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -89,6 +97,7 @@
                         <tr>
                             <td class="px-4 py-3">
                                 <input type="checkbox" name="lead_ids[]" value="{{ $lead->id }}"
+                                       data-deletable="{{ !$lead->is_renewed && $lead->local_deleted_at === null ? '1' : '0' }}"
                                        aria-label="Select lead {{ $lead->name ?: $lead->id }}">
                             </td>
                             <td class="px-4 py-3 font-medium text-slate-900">{{ $lead->name ?: '—' }}</td>
@@ -97,10 +106,20 @@
                             <td class="px-4 py-3">
                                 {{ $lead->frozen_at->copy()->setTimezone('Asia/Kolkata')->format('d M Y, h:i A') }}
                             </td>
+                            <td class="px-4 py-3">
+                                @if (!$lead->is_renewed && $lead->local_deleted_at === null)
+                                    <button type="submit" form="frozen-delete-lead-{{ $lead->id }}"
+                                            class="rounded-md bg-red-700 px-3 py-1.5 text-xs font-medium text-white">
+                                        Delete
+                                    </button>
+                                @else
+                                    <span class="text-slate-400">—</span>
+                                @endif
+                            </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="5" class="px-4 py-8 text-center text-slate-500">
+                            <td colspan="6" class="px-4 py-8 text-center text-slate-500">
                                 No frozen renewal leads found.
                             </td>
                         </tr>
@@ -109,6 +128,18 @@
             </table>
         </div>
     </form>
+
+    {{-- Keep individual delete forms outside the bulk form. --}}
+    @foreach ($leads as $lead)
+        @if (!$lead->is_renewed && $lead->local_deleted_at === null)
+            <form id="frozen-delete-lead-{{ $lead->id }}" method="POST"
+                  action="{{ route('frozen-renewal-leads.delete') }}"
+                  onsubmit="return window.confirm('Delete this frozen renewal lead? Its call history will be retained.');">
+                @csrf
+                <input type="hidden" name="lead_ids[]" value="{{ $lead->id }}">
+            </form>
+        @endif
+    @endforeach
 
     <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -145,6 +176,7 @@
         const form = document.getElementById('frozen-lead-form');
         const selectAll = document.getElementById('frozen-select-all');
         const button = document.getElementById('frozen-unfreeze-button');
+        const deleteButton = document.getElementById('frozen-delete-button');
         const countLabel = document.getElementById('frozen-selection-count');
         const rows = Array.from(form.querySelectorAll('input[name="lead_ids[]"]'));
 
@@ -152,6 +184,7 @@
             const selected = rows.filter(checkbox => checkbox.checked).length;
             countLabel.textContent = `${selected} selected`;
             button.disabled = selected === 0;
+            deleteButton.disabled = !rows.some(checkbox => checkbox.checked && checkbox.dataset.deletable === '1');
             selectAll.checked = rows.length > 0 && selected === rows.length;
             selectAll.indeterminate = selected > 0 && selected < rows.length;
         }
@@ -167,6 +200,14 @@
 
         form.addEventListener('submit', event => {
             const selected = rows.filter(checkbox => checkbox.checked).length;
+
+            if (event.submitter === deleteButton) {
+                const eligible = rows.filter(checkbox => checkbox.checked && checkbox.dataset.deletable === '1').length;
+                if (eligible === 0 || !window.confirm(`Delete ${eligible} eligible frozen lead(s)? Call history will be retained. Renewed leads will be skipped.`)) {
+                    event.preventDefault();
+                }
+                return;
+            }
 
             if (selected === 0 || !window.confirm(`Unfreeze ${selected} selected lead(s) and restart their assignment cycle?`)) {
                 event.preventDefault();

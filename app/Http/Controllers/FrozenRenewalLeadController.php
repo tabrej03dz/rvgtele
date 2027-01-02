@@ -110,6 +110,71 @@ class FrozenRenewalLeadController extends Controller
         return back()->with('success', $message);
     }
 
+    /**
+     * Archive selected frozen leads without deleting call history or recordings.
+     */
+    public function deleteSelected(Request $request): RedirectResponse
+    {
+        $query = $this->frozenLeads($request);
+        $validated = $request->validate([
+            'lead_ids' => ['required', 'array', 'min:1', 'max:' . self::MAX_PER_PAGE],
+            'lead_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
+        ]);
+
+        $count = DB::transaction(function () use ($query, $validated): int {
+            $leads = (clone $query)
+                ->whereNull('local_deleted_at')
+                ->where('is_renewed', false)
+                ->whereKey($validated['lead_ids'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $now = now();
+
+            foreach ($leads as $lead) {
+                // Match regular renewal deletion; keep the freeze marker and history.
+                // The local marker prevents upstream sync from restoring the lead.
+                $lead->forceFill([
+                    'local_deleted_at' => $now,
+                    'source_archived_at' => $now,
+                    'assigned_to' => null,
+                    'assigned_by' => null,
+                    'assigned_at' => null,
+                    'release_at' => null,
+                    'demo_activity_at' => null,
+                ])->save();
+            }
+
+            if ($leads->isNotEmpty()) {
+                DB::table('renewal_call_reminders')
+                    ->where('company_id', (int) config('postimage_renewals.company_id'))
+                    ->whereIn('renewal_lead_id', $leads->modelKeys())
+                    ->whereNull('dismissed_at')
+                    ->whereNull('published_at')
+                    ->update([
+                        'dismissed_at' => now('UTC')->toDateTimeString(),
+                        'updated_at' => $now,
+                    ]);
+            }
+
+            return $leads->count();
+        }, 3);
+
+        if ($count === 0) {
+            return back()->with('error', 'No eligible frozen renewal leads were found to delete.');
+        }
+
+        $skipped = count($validated['lead_ids']) - $count;
+        $message = "{$count} frozen renewal lead(s) deleted. Call history retained.";
+
+        if ($skipped > 0) {
+            $message .= " {$skipped} ineligible selection(s) skipped.";
+        }
+
+        return back()->with('success', $message);
+    }
+
     private function frozenLeads(Request $request): Builder
     {
         $user = $request->user();
